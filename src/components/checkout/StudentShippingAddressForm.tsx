@@ -13,7 +13,8 @@ import {
   CheckCircle2,
   Info,
 } from 'lucide-react';
-import { TAMIL_NADU_DISTRICTS, FLOOR_OPTIONS } from '@/lib/addresses';
+import { TAMIL_NADU_DISTRICTS, PUDUCHERRY_DISTRICTS, FLOOR_OPTIONS } from '@/lib/addresses';
+import { isPuducherryPincode, getPuducherryDetails } from '@/lib/pincode';
 
 export interface ShippingFormData {
   type?: string;
@@ -447,40 +448,74 @@ export const StudentShippingAddressForm: React.FC<StudentShippingAddressFormProp
             <h4 className="font-extrabold text-slate-900 text-xs">
               District, PIN Code &amp; State (மாவட்டம் &amp; அஞ்சல் குறியீடு)
             </h4>
-            <p className="text-[10px] text-slate-500">Tamil Nadu routing &amp; PIN code validation</p>
+            <p className="text-[10px] text-slate-500">Tamil Nadu &amp; Puducherry routing &amp; PIN code validation</p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* 11. District * (Select from Tamil Nadu 38 Districts) */}
+          {/* 11. District * (Tamil Nadu 38 Districts + Puducherry / Karaikal) */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">
               District <span className="text-red-500 font-black">*</span>
             </label>
             <select
               value={data.district || 'Chennai'}
-              onChange={(e) => updateField('district', e.target.value)}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                const isPudu = PUDUCHERRY_DISTRICTS.includes(chosen as any);
+                onChange({
+                  ...data,
+                  district: chosen,
+                  state: isPudu ? 'Puducherry' : (data.state === 'Puducherry' ? 'Tamil Nadu' : (data.state || 'Tamil Nadu')),
+                });
+              }}
               className="w-full px-3 py-2.5 border border-slate-300 rounded-xl bg-white outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 text-xs transition-all cursor-pointer font-bold text-slate-800"
             >
-              {TAMIL_NADU_DISTRICTS.map((dist) => (
-                <option key={dist} value={dist}>
-                  {dist}
-                </option>
-              ))}
+              <optgroup label="Tamil Nadu (38 Districts)">
+                {TAMIL_NADU_DISTRICTS.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Puducherry / Pondicherry (UT)">
+                {PUDUCHERRY_DISTRICTS.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 
-          {/* 12. State * (Pre-set to Tamil Nadu) */}
+          {/* 12. State * (Tamil Nadu / Puducherry) */}
           <div>
             <label className="block font-bold text-slate-700 mb-1">
-              State <span className="text-red-500 font-black">*</span>
+              State / UT <span className="text-red-500 font-black">*</span>
             </label>
-            <input
-              type="text"
-              readOnly
+            <select
               value={data.state || 'Tamil Nadu'}
-              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-slate-50 text-slate-700 font-bold text-xs cursor-not-allowed outline-none"
-            />
+              onChange={(e) => {
+                const newState = e.target.value;
+                const isPudu = newState === 'Puducherry';
+                const currentIsPudu = PUDUCHERRY_DISTRICTS.includes(data.district as any);
+                let newDistrict = data.district;
+                if (isPudu && !currentIsPudu) {
+                  newDistrict = 'Pondicherry (Puducherry)';
+                } else if (!isPudu && currentIsPudu) {
+                  newDistrict = 'Chennai';
+                }
+                onChange({
+                  ...data,
+                  state: newState,
+                  district: newDistrict,
+                });
+              }}
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-xl bg-white outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 text-xs transition-all cursor-pointer font-bold text-slate-800"
+            >
+              <option value="Tamil Nadu">Tamil Nadu</option>
+              <option value="Puducherry">Puducherry (Pondicherry)</option>
+            </select>
           </div>
 
           {/* 13. PIN Code * */}
@@ -494,12 +529,43 @@ export const StudentShippingAddressForm: React.FC<StudentShippingAddressFormProp
                 type="text"
                 maxLength={6}
                 value={data.pincode || ''}
-                onChange={(e) => updateField('pincode', e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => {
+                  const pin = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  const pudu = getPuducherryDetails(pin);
+                  if (pudu) {
+                    onChange({
+                      ...data,
+                      pincode: pin,
+                      district: pudu.district,
+                      state: 'Puducherry',
+                    });
+                  } else if (pin.length === 6 && data.state === 'Puducherry' && !isPuducherryPincode(pin)) {
+                    onChange({
+                      ...data,
+                      pincode: pin,
+                      state: 'Tamil Nadu',
+                      district: PUDUCHERRY_DISTRICTS.includes(data.district as any) ? 'Chennai' : data.district,
+                    });
+                  } else {
+                    updateField('pincode', pin);
+                  }
+                }}
                 placeholder="6-digit PIN Code"
                 className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl bg-white outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 text-xs font-mono font-bold transition-all"
               />
             </div>
           </div>
+
+          {/* Smart Puducherry Route Badge */}
+          {isPuducherryPincode(data.pincode) && (
+            <div className="sm:col-span-3 px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-800 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                📍 Puducherry / Pondicherry Express Delivery via ST Courier — Fast 1–2 days delivery
+                {getPuducherryDetails(data.pincode)?.area ? ` (${getPuducherryDetails(data.pincode)?.area})` : ''}
+              </span>
+            </div>
+          )}
 
           {/* Delivery Instructions (Optional) */}
           <div className="sm:col-span-3">

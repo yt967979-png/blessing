@@ -14,10 +14,13 @@ export function getSTCourierDeliveryEstimate(stateOrCity: string = 'Tamil Nadu')
   // Cutoff at 4:00 PM IST (16:00)
   const isAfterCutoff = now.getHours() >= 16;
   
-  // Base delivery days: 2 days for Tamil Nadu, 3 days for other states
+  // Base delivery days: 2 days for Tamil Nadu & Puducherry, 3 days for other states
   const isTamilNadu =
     !stateOrCity ||
     stateOrCity.toLowerCase().includes('tamil nadu') ||
+    stateOrCity.toLowerCase().includes('puducherry') ||
+    stateOrCity.toLowerCase().includes('pondicherry') ||
+    stateOrCity.toLowerCase().includes('karaikal') ||
     stateOrCity.toLowerCase().includes('chennai') ||
     stateOrCity.toLowerCase().includes('tn') ||
     stateOrCity.toLowerCase().includes('coimbatore') ||

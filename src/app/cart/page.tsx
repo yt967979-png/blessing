@@ -109,7 +109,9 @@ export default function CartPage() {
     const result = pincodeDeliveryMessage(pincode);
     setPincodeOk(result.ok);
     if (result.ok) {
-      const estimate = getSTCourierDeliveryEstimate(result.region === 'tn' ? 'Tamil Nadu' : 'Other State');
+      const estimate = getSTCourierDeliveryEstimate(
+        result.region === 'tn' || result.region === 'puducherry' ? 'Tamil Nadu' : 'Other State'
+      );
       setPincodeMsg(`✓ ${result.message} Est. ${estimate.formattedDate}.`);
     } else {
       setPincodeMsg(`⚠️ ${result.message}`);

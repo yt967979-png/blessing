@@ -43,6 +43,21 @@ export const TAMIL_NADU_DISTRICTS = [
   'Virudhunagar',
 ] as const;
 
+export const PUDUCHERRY_DISTRICTS = [
+  'Pondicherry (Puducherry)',
+  'Karaikal',
+] as const;
+
+export const ALL_SERVICEABLE_DISTRICTS = [
+  ...TAMIL_NADU_DISTRICTS,
+  ...PUDUCHERRY_DISTRICTS,
+] as const;
+
+export const SERVICEABLE_STATES = [
+  'Tamil Nadu',
+  'Puducherry',
+] as const;
+
 export const FLOOR_OPTIONS = [
   'Independent House (தனி வீடு / Ground Floor)',
   'Ground Floor (தரைத்தளம்)',
