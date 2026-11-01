@@ -59,21 +59,18 @@ export default function ShippingPolicyPage() {
 
           <section className="space-y-3 text-xs sm:text-sm leading-relaxed text-slate-600">
             <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-[#2874f0]" /> No customer returns / refunds
+              <CheckCircle className="w-4 h-4 text-[#2874f0]" /> Strict No Return &amp; No Refund Policy
             </h2>
             <p>
-              Blessing Power Guide sells <strong>educational guide books</strong>. All sales are <strong>final</strong>.
-              Customers <strong>cannot cancel</strong> orders from the website. We do <strong>not</strong> offer
-              customer-initiated returns, exchanges, or refunds once an order is placed and paid.
+              Blessing Power Guide publishes and supplies <strong>educational guide books</strong>. All book sales are <strong>strictly final</strong>.
+              We maintain a strict <strong>No Return and No Refund Policy</strong>. Once an order is placed and confirmed, no returns, exchanges, or refunds are accepted under any circumstances.
             </p>
             <p>
-              If the <strong>shop admin cancels</strong> an order (for example before dispatch), and you paid online
-              via Razorpay, a <strong>Razorpay refund is issued</strong> to your original payment method. That is the
-              only refund path — there is no general money-back or return-to-warehouse flow for customers.
+              Because educational study guides contain confidential exam preparation material, question banks, and proprietary curriculum notes, there is strictly <strong>no return, no exchange, and no refund</strong>.
             </p>
             <p>
-              If your parcel arrives damaged in transit or you received a clearly wrong title, call or message{' '}
-              <strong>{shopPhone}</strong> with your Order ID and photos — we will help case by case.
+              For any transit delivery questions or assistance with your ST Courier tracking docket, contact{' '}
+              <strong>{shopPhone}</strong> or email <strong>blessingpowerguide@gmail.com</strong>.
             </p>
           </section>
 

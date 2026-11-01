@@ -58,7 +58,18 @@ export function generateAdminCopilotDraft(customerMessage: string, context?: Adm
     return `Hello ${name}, could you please share your 10-digit mobile number or Order Number (e.g. #BPG-...) so I can check your live ST Courier tracking status right away?`;
   }
 
-  // 2. Damaged Book / Misprinted / Torn Replacement
+  // 2. Return, Refund, Cancellation or Book Exchange Policy
+  if (
+    q.includes('return') ||
+    q.includes('refund') ||
+    q.includes('cancel') ||
+    q.includes('money back') ||
+    q.includes('exchange')
+  ) {
+    return `Hello ${name}, we have a strict No Return & No Refund Policy for all educational guide books. All sales are final once an order is placed and confirmed. If you need any assistance tracking your parcel via ST Courier, please reply with your Order ID!`;
+  }
+
+  // 2b. Damaged Book / Transit Inquiry
   if (
     q.includes('damage') ||
     q.includes('misprint') ||
@@ -69,9 +80,9 @@ export function generateAdminCopilotDraft(customerMessage: string, context?: Adm
     q.includes('kizhinjirukku')
   ) {
     if (orderId) {
-      return `Hello ${name}, we sincerely apologize for the inconvenience! Under our 100% Free Replacement Guarantee, we have approved a fresh replacement copy for Order #${orderId}. We are dispatching it via ST Courier today at zero extra charge. You do not need to pay anything!`;
+      return `Hello ${name}, for Order #${orderId}, all educational book sales are final under our No Return & No Refund Policy. For specific courier delivery inquiries, please share parcel photos to our Chennai helpline at +91 94860 17820.`;
     }
-    return `Hello ${name}, we sincerely apologize! We offer a 100% Free Replacement Guarantee for all transit-damaged or misprinted books. Please upload a photo of the defect here or share your Order ID so our dispatch desk can send a fresh copy immediately.`;
+    return `Hello ${name}, all sales are final under our strict No Return & No Refund Policy. For any courier transit issues, please share your Order ID and photos with our office helpline at +91 94860 17820.`;
   }
 
   // 3. Tax Invoice / Receipt Download

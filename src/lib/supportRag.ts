@@ -32,7 +32,7 @@ const STORE_POLICIES = {
   helpline: '+91 94860 17820',
   office: 'Trust Square, Ayanavaram, Chennai - 600012, Tamil Nadu, India',
   hours: 'Monday to Saturday, 9:00 AM – 8:00 PM IST',
-  returnPolicy: 'We provide a 100% Free Replacement Guarantee for any misprinted, missing pages, or transit-damaged guides. A fresh copy is dispatched immediately via ST Courier at zero extra cost.',
+  returnPolicy: 'Strict No Return & No Refund Policy. All sales of educational guide books are strictly final. We do not accept returns, cancellations, exchanges, or refunds under any circumstances once an order has been placed.',
   payments: 'Prepaid online via Razorpay (UPI, Google Pay, PhonePe, Paytm, BHIM, RuPay, Visa, MasterCard, NetBanking). Cash on Delivery (COD) is not supported to ensure safe, moisture-proof educational delivery.',
   syllabus: '100% aligned with the Tamil Nadu State Board (Samacheer Kalvi) syllabus for Class 10 (SSLC).',
 };
@@ -186,8 +186,8 @@ export async function generateSupportRagAnswer(
       };
     }
     return {
-      answer: `${greeting}Welcome to **Blessing Power Guide Support**! 🤖\n\nI can help you with:\n1. 🚚 **Live Order Tracking** (ST Courier docket & delivery status)\n2. 📚 **Official Guides & Prices** (Check live editions & stock)\n3. 📦 **Shipping & Free Delivery** (5+ books = free shipping!)\n4. 🛡️ **100% Free Replacement** for damaged or misprinted books\n5. 👨‍💼 **Connect with Admin** for personal assistance\n\nHow can I help you today?`,
-      suggestions: ['🚚 Track My Order', '📚 Guides & Live Prices', '📦 Shipping & Free Delivery', '🔄 Damaged Book Replacement', '👨‍💼 Talk to Admin'],
+      answer: `${greeting}Welcome to **Blessing Power Guide Support**! 🤖\n\nI can help you with:\n1. 🚚 **Live Order Tracking** (ST Courier docket & delivery status)\n2. 📚 **Official Guides & Prices** (Check live editions & stock)\n3. 📦 **Shipping & Free Delivery** (5+ books = free shipping!)\n4. 🚫 **Strict No Return & No Refund Policy** (All sales final)\n5. 👨‍💼 **Connect with Admin** for personal assistance\n\nHow can I help you today?`,
+      suggestions: ['🚚 Track My Order', '📚 Guides & Live Prices', '📦 Shipping & Free Delivery', '🏢 Office & Helpline', '👨‍💼 Talk to Admin'],
       shouldEscalate: false,
     };
   }
@@ -555,7 +555,7 @@ export async function generateSupportRagAnswer(
     };
   }
 
-  // ── 7. Return, Damaged, Torn or Misprinted Replacement Guarantee ─────────────
+  // ── 7. Return, Damaged, Torn or Misprinted Policy ─────────────
   if (
     q.includes('return') ||
     q.includes('replace') ||
@@ -569,8 +569,8 @@ export async function generateSupportRagAnswer(
     q.includes('exchange')
   ) {
     return {
-      answer: `🛡️ **100% Free Replacement Guarantee**:\n\n${STORE_POLICIES.returnPolicy}\n\nIf your parcel arrived damaged in transit or has any printing defect, please click **Connect to Admin Now** below or send a photo of the parcel/book to our WhatsApp helpline at **+91 94860 17820**. Our Chennai dispatch office will send a fresh copy immediately.`,
-      suggestions: ['👨‍💼 Talk to Admin', '📞 Call Helpline (+91 94860 17820)', '💬 WhatsApp Support', '🚚 Track Order'],
+      answer: `🚫 **Strict No Return & No Refund Policy**:\n\n${STORE_POLICIES.returnPolicy}\n\nPhysical educational study guides cannot be returned, exchanged, or refunded. All sales are final.\n\nFor any shipping or parcel tracking inquiries via ST Courier, please click **Track My Order** or contact our Chennai helpline at **+91 94860 17820**.`,
+      suggestions: ['🚚 Track My Order', '👨‍💼 Talk to Admin', '📞 Call Helpline (+91 94860 17820)', '💬 WhatsApp Support'],
       shouldEscalate: false,
       cardType: 'contact',
     };
@@ -598,7 +598,7 @@ export async function generateSupportRagAnswer(
     };
   }
 
-  // ── 9. Order Cancellation & Refund ─────────────────────────────────────────
+  // ── 9. Order Cancellation & Refund Policy ─────────────────────────────────────────
   if (
     q.includes('cancel') ||
     q.includes('cancellation') ||
@@ -607,8 +607,8 @@ export async function generateSupportRagAnswer(
     q.includes('order cancel')
   ) {
     return {
-      answer: `❌ **Order Cancellation & Refund Process**:\n\n• **Before Dispatch**: You can cancel an order before it has been dispatched from our Chennai packaging hub.\n• **Refund Processing**: Once cancelled, 100% of your pre-paid amount is automatically refunded via Razorpay back to your original payment method (Bank Account, UPI, or Card) within **5 to 7 business days**.\n• **After Dispatch**: Once an official ST Courier AWB docket has been scanned, the package is in transit with the courier and cannot be cancelled, but is fully covered under our Free Replacement Guarantee.`,
-      suggestions: ['👨‍💼 Talk to Admin', '🚚 Track Order', '📞 Call Office'],
+      answer: `🚫 **Strict No Return & No Refund Policy**:\n\n• **All Sales Final**: Once an order is placed and confirmed, we do **not** accept order cancellations or refunds under any circumstances.\n• **Educational Materials**: Books and guides are prepared and dispatched directly from our Chennai printing and distribution center; returns, cancellations, and refunds are strictly not supported.\n• **Track Your Parcel**: You can monitor your delivery progress in real time using your Order ID on our Track page.`,
+      suggestions: ['🚚 Track My Order', '👨‍💼 Talk to Admin', '📞 Call Office (+91 94860 17820)'],
       shouldEscalate: false,
     };
   }
@@ -947,11 +947,11 @@ export async function generateSupportRagAnswer(
       };
     }
 
-    // Tanglish: Damaged or misprinted book
-    if (q.includes('kizhinjirukku') || q.includes('damage') || q.includes('misprint')) {
+    // Tanglish: Return / Refund / Damaged or misprinted book
+    if (q.includes('kizhinjirukku') || q.includes('damage') || q.includes('misprint') || q.includes('return') || q.includes('refund') || q.includes('cancel')) {
       return {
-        answer: `வணக்கம்! 🙏 புத்தகத்தில் ஏதேனும் அச்சுப் பிழை அல்லது கூரியர் போக்குவரத்தில் சேதம் ஏற்பட்டிருந்தால் கவலைப்பட வேண்டாம்! **100% இலவச மாற்றுப் புத்தகம் (Free Replacement)** உடனே அனுப்பப்படும்.\n\nசேதமடைந்த பக்கத்தின் புகைப்படத்தை இங்கே அப்லோட் செய்யவும் அல்லது WhatsApp எண் **+91 94860 17820**-க்கு அனுப்பவும். புதிய புத்தகம் உடனடியாக ST Courier மூலம் இலவசமாக அனுப்பி வைக்கப்படும்.`,
-        suggestions: ['👨‍💼 Talk to Admin', '💬 WhatsApp Support (+91 94860 17820)', '📞 Call Office'],
+        answer: `வணக்கம்! 🙏 எங்களுடைய கல்வி வழிகாட்டி புத்தகங்களுக்கு **Strict No Return & No Refund Policy** பின்பற்றப்படுகிறது. அனைத்து புத்தக விற்பனைகளும் இறுதியானவை (All sales are final).\n\nஆர்டர் செய்த பிறகு புத்தகங்களை திரும்பப் பெறவோ, மாற்றவோ அல்லது பணத்தை திரும்பப் பெறவோ இயலாது.\n\nடெலிவரி மற்றும் ST Courier விவரங்களுக்கு எங்கள் WhatsApp எண் **+91 94860 17820**-ஐ தொடர்பு கொள்ளவும்.`,
+        suggestions: ['🚚 Track Order', '👨‍💼 Talk to Admin', '💬 WhatsApp Support (+91 94860 17820)', '📞 Call Office'],
         shouldEscalate: false,
       };
     }
@@ -984,7 +984,7 @@ Blessing Power Guide Facts:
 5. Mediums: All Class 10 guides available in both Tamil Medium & English Medium.
 6. Prices: Class 10 5-in-1 Combo Box Set (Tamil Medium & English Medium) is ₹1,300 (MRP ₹1,650) with 100% Free Doorstep Delivery via ST Courier. Individual guides are priced by subject.
 7. Payments: 100% prepaid online via Razorpay (UPI, GPay, PhonePe, Cards, NetBanking). COD is not supported.
-8. Free Replacement Guarantee: 100% Free Replacement copy dispatched via ST Courier for any misprinted, missing page, or transit-damaged copies.
+8. Strict No Return & No Refund Policy: All sales of educational guide books are strictly final. No returns, exchanges, cancellations, or refunds are accepted under any circumstances.
 9. Contact: Trust Square, Ayanavaram, Chennai. Helpline: +91 94860 17820.
 
 Instruction:
@@ -1034,7 +1034,7 @@ Answer the customer's question directly, politely, and factually in 2-4 sentence
     const latestCode = latest.order_number || latest.id;
     const latestStatus = fulfillmentStatus(latest);
     return {
-      answer: `${greeting}I only provide verified information for Blessing Power Guide.\n\n• 🚚 **Your Order #${latestCode}**: Status is **${latestStatus.toUpperCase()}**\n• 📚 **10th Class Guides & Prices**\n• 📦 **Shipping Rules** (4 books MOQ, 5+ books Free Delivery)\n• 🛡️ **100% Free Replacement** for damaged books\n\nFor any other questions, please connect directly with our admin team:`,
+      answer: `${greeting}I only provide verified information for Blessing Power Guide.\n\n• 🚚 **Your Order #${latestCode}**: Status is **${latestStatus.toUpperCase()}**\n• 📚 **10th Class Guides & Prices**\n• 📦 **Shipping Rules** (4 books MOQ, 5+ books Free Delivery)\n• 🚫 **Strict No Return & No Refund Policy** (All sales final)\n\nFor any other questions, please connect directly with our admin team:`,
       suggestions: [`🚚 Track Order #${latestCode}`, '📚 10th Guides & Prices', '📦 Shipping & Delivery Rules', '👨‍💼 Talk to Admin'],
       shouldEscalate: false,
       linkedOrderId: latestCode,
@@ -1053,7 +1053,7 @@ Answer the customer's question directly, politely, and factually in 2-4 sentence
   }
 
   return {
-    answer: `${greeting}I only provide verified information for Blessing Power Guide:\n\n1. 🚚 **Where is my order?** (Live ST Courier tracking & order status)\n2. 📚 **10th Class Guides & Prices** (Tamil, English, Maths, Science & Social Science)\n3. 📦 **Order Rules** (Minimum 4 books MOQ, 100% Free delivery on 5+ books)\n4. 🛡️ **100% Free Replacement** for transit-damaged or misprinted books\n5. 💳 **Razorpay Online Payments** (UPI, GPay, PhonePe, Cards)\n    6. 🏢 **Chennai Head Office**: Trust Square, Ayanavaram (+91 94860 17820)\n\nFor any other questions, please click **Talk to Admin** to chat directly with our staff:`,
+    answer: `${greeting}I only provide verified information for Blessing Power Guide:\n\n1. 🚚 **Where is my order?** (Live ST Courier tracking & order status)\n2. 📚 **10th Class Guides & Prices** (Tamil, English, Maths, Science & Social Science)\n3. 📦 **Order Rules** (Minimum 4 books MOQ, 100% Free delivery on 5+ books)\n4. 🚫 **Strict No Return & No Refund Policy** (All sales final)\n5. 💳 **Razorpay Online Payments** (UPI, GPay, PhonePe, Cards)\n    6. 🏢 **Chennai Head Office**: Trust Square, Ayanavaram (+91 94860 17820)\n\nFor any other questions, please click **Talk to Admin** to chat directly with our staff:`,
     suggestions: ['🚚 Track My Order', '📚 10th Guides & Prices', '📦 Minimum Order & Delivery Fee', '👨‍💼 Talk to Admin'],
     shouldEscalate: false,
   };

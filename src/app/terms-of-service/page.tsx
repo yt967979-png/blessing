@@ -66,6 +66,15 @@ export default function TermsOfServicePage() {
               All content, book covers, solution keys, branding, and logo trademarks displayed on this site are the exclusive intellectual property of Blessing Pathway Education (OPC) Pvt Ltd. Unauthorized copying or redistribution is strictly prohibited.
             </p>
           </section>
+
+          <section className="space-y-3 text-xs sm:text-sm leading-relaxed text-slate-600">
+            <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#2874f0]" /> 4. Strict No Return &amp; No Refund Policy
+            </h2>
+            <p>
+              All purchases of physical educational guide books, question banks, and learning materials are strictly non-refundable and non-returnable. Once an order is submitted and payment is completed, all sales are final. We maintain a zero-return and zero-refund policy across all orders. No return, exchange, cancellation, or refund requests will be entertained under any circumstances.
+            </p>
+          </section>
         </div>
       </main>
 
