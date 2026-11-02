@@ -14,6 +14,7 @@ import {
 } from '@/lib/deliveryRules';
 import { publicSiteOrigin } from '@/lib/publicSiteUrl';
 import { normalizeRequiredAlternateMobile } from '@/lib/authValidation';
+import { notifyStockChanged } from '@/app/api/stock/stream/route';
 
 export async function POST(request: Request) {
   const auth = await verifyAdminRequest(request);
@@ -203,25 +204,43 @@ export async function POST(request: Request) {
       ]
     );
 
+    const updatedBookIds: string[] = [];
     for (const item of verifiedItems) {
+      const lowerMed = String(item.medium || item.selectedMedium || '').toLowerCase();
+      const isTamil = lowerMed.includes('tamil');
+      const isEnglish = lowerMed.includes('english');
+      const isCombo = lowerMed.includes('combo') || (!isTamil && !isEnglish);
+
       const stockRes = await client.query(
         `UPDATE books
-         SET stock = COALESCE(stock, 0) - $1,
+         SET stock = GREATEST(0, COALESCE(stock, 0) - $1),
+             stock_tamil = CASE 
+               WHEN stock_tamil IS NOT NULL AND ($3::boolean OR ($5::boolean AND stock_english IS NULL))
+               THEN GREATEST(0, stock_tamil - $1)
+               ELSE stock_tamil
+             END,
+             stock_english = CASE 
+               WHEN stock_english IS NOT NULL AND ($4::boolean OR ($5::boolean AND stock_tamil IS NULL))
+               THEN GREATEST(0, stock_english - $1)
+               ELSE stock_english
+             END,
              status = CASE WHEN COALESCE(stock, 0) - $1 <= 0 THEN 'out_of_stock' ELSE status END,
              updated_at = NOW()
          WHERE id = $2 AND COALESCE(stock, 0) >= $1
          RETURNING id, title`,
-        [item.qty, item.id]
+        [item.qty, item.id, isTamil, isEnglish, isCombo]
       );
       if (!stockRes.rows?.length) {
         throw new Error(`"${item.title}" went out of stock while saving this order.`);
       }
 
+      updatedBookIds.push(item.id);
+
       const itemId = `item-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
       await client.query(
-        `INSERT INTO order_items (id, order_id, book_id, book_title, book_price, quantity, subtotal)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [itemId, id, item.id, item.title, item.price, item.qty, item.subtotal]
+        `INSERT INTO order_items (id, order_id, book_id, book_title, book_price, quantity, subtotal, medium)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [itemId, id, item.id, item.title, item.price, item.qty, item.subtotal, item.medium || item.selectedMedium || null]
       );
     }
 
@@ -233,6 +252,12 @@ export async function POST(request: Request) {
     );
 
     await client.query('COMMIT');
+
+    if (updatedBookIds.length > 0) {
+      try {
+        await notifyStockChanged(updatedBookIds);
+      } catch (_) {}
+    }
 
     const token = generateTrackingToken(orderNumber, cleanPhone);
     const appOrigin = publicSiteOrigin();
