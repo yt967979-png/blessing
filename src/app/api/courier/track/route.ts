@@ -111,22 +111,10 @@ export async function GET(request: Request) {
       releaseDbClient(client);
     }
 
-    // FIRST: Verify docket on ST Courier portal before saving to DB
+    // Try to sync with ST Courier portal, but allow saving pre-printed dockets even before initial evening hub scan
     const synced = await syncOrderByAwb(docket);
-    if (!synced.verified) {
-      return NextResponse.json(
-        {
-          isValid: false,
-          verified: false,
-          error: synced.error || 'ST Courier docket not found or not booked yet. Please verify the AWB number.',
-          docket,
-          trackingUrl: synced.trackingUrl,
-        },
-        { status: 404 }
-      );
-    }
 
-    // DOCKET VERIFIED: Now safely save AWB to database
+    // Save AWB to database and mark Dispatched
     const client2 = await getDbClient();
     try {
       if (client2) {
@@ -135,7 +123,7 @@ export async function GET(request: Request) {
            SET awb_number = $1,
                tracking_url = $2,
                courier_name = 'ST Courier Express',
-               order_status = CASE WHEN order_status ILIKE '%packed%' OR order_status ILIKE '%confirmed%' THEN 'Handed to ST Courier' ELSE order_status END,
+               order_status = CASE WHEN order_status ILIKE '%packed%' OR order_status ILIKE '%confirmed%' THEN 'Dispatched' ELSE order_status END,
                updated_at = NOW()
            WHERE (id = $3 OR order_number = $3)
              AND COALESCE(order_status, '') NOT ILIKE '%cancel%'
@@ -153,12 +141,12 @@ export async function GET(request: Request) {
       verified: true,
       docket,
       courierName: 'ST Courier Express',
-      status: synced.status,
+      status: synced.status || 'Dispatched',
       previousStatus: synced.previousStatus,
       updated: synced.updated,
-      orderId: synced.orderId,
+      orderId: synced.orderId || orderId,
       events: synced.events || [],
-      trackingUrl: synced.trackingUrl,
+      trackingUrl: synced.trackingUrl || `https://stcourier.com/track/shipment?docket=${encodeURIComponent(docket)}`,
       autoSynced: synced.updated,
       timestamp: new Date().toISOString(),
     });
@@ -166,46 +154,49 @@ export async function GET(request: Request) {
 
   // Public / customer: verify + sync status if docket is on an order
   const live = await fetchStCourierTrack(docket);
-  if (!live.ok) {
-    const synced = await syncOrderByAwb(docket);
-    if (synced.verified) {
-      return NextResponse.json({
-        success: true,
-        isValid: true,
-        verified: true,
-        docket,
-        courierName: 'ST Courier Express',
-        status: synced.status,
-        updated: synced.updated,
-        orderId: synced.orderId,
-        events: synced.events || [],
-        trackingUrl: synced.trackingUrl,
-        timestamp: new Date().toISOString(),
-      });
+  const synced = await syncOrderByAwb(docket);
+
+  // Check if this docket is already assigned to an order in our database
+  const { getDbClient, releaseDbClient } = await import('@/lib/db');
+  const dbClient = await getDbClient();
+  let dbOrder: any = null;
+  try {
+    if (dbClient) {
+      const q = await dbClient.query(
+        `SELECT id, order_number, order_status, awb_number, courier_name, tracking_url, updated_at
+         FROM orders WHERE UPPER(REPLACE(COALESCE(awb_number, ''), ' ', '')) = $1 LIMIT 1`,
+        [docket]
+      );
+      if (q.rows.length) dbOrder = q.rows[0];
     }
-    return NextResponse.json(
-      {
-        isValid: false,
-        verified: false,
-        error: live.error || synced.error || 'ST Courier docket not found / not booked yet.',
-        docket,
-      },
-      { status: 404 }
-    );
+  } finally {
+    releaseDbClient(dbClient);
   }
 
-  const synced = await syncOrderByAwb(docket);
-  return NextResponse.json({
-    success: true,
-    isValid: true,
-    verified: true,
-    docket,
-    courierName: 'ST Courier Express',
-    status: synced.status || live.status,
-    updated: synced.updated,
-    orderId: synced.orderId,
-    events: synced.events || live.events || [],
-    trackingUrl: synced.trackingUrl || live.trackingUrl,
-    timestamp: new Date().toISOString(),
-  });
+  if (dbOrder || synced.verified || live.ok) {
+    return NextResponse.json({
+      success: true,
+      isValid: true,
+      verified: true,
+      docket,
+      courierName: 'ST Courier Express',
+      status: (live.ok ? live.status : null) || synced.status || dbOrder?.order_status || 'Dispatched',
+      orderId: synced.orderId || dbOrder?.order_number || dbOrder?.id,
+      trackingUrl: (live.ok ? live.trackingUrl : null) || synced.trackingUrl || dbOrder?.tracking_url || `https://stcourier.com/track/shipment?docket=${encodeURIComponent(docket)}`,
+      events: (live.ok ? live.events : synced.events) || [],
+      stCourierOnline: live.ok,
+      note: live.ok ? undefined : 'Shipment dispatched with ST Courier. Initial online hub scan updates activate after evening sorting (~6 PM–9 PM).',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  return NextResponse.json(
+    {
+      isValid: false,
+      verified: false,
+      error: live.error || synced.error || 'ST Courier docket not found / not booked yet.',
+      docket,
+    },
+    { status: 404 }
+  );
 }

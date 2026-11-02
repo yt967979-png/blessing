@@ -327,12 +327,26 @@ export function ShipmentTrackingCard({
             </div>
           )}
           {hasAwb && (
-            <p className="text-[10px] text-slate-500 leading-relaxed">
-              Use AWB <span className="font-mono font-bold text-slate-700">{awbText}</span> to track here.
-              If status looks outdated or doesn&apos;t load on our site, open{' '}
-              <span className="font-semibold text-slate-700">Track on ST Courier website</span> with the same AWB —
-              that page is the official source.
-            </p>
+            <div className="space-y-2">
+              {!delivered && (
+                <div className="rounded-xl border border-blue-200/80 bg-blue-50/80 p-3 text-[11px] text-slate-700 space-y-1">
+                  <p className="font-extrabold text-[#001B3A] flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>ST Courier Hub Sync Timing</span>
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    Your parcel is securely packed &amp; handed to ST Courier under AWB{' '}
+                    <strong className="font-mono text-slate-900">{awbText}</strong>.
+                    Online tracking on the ST Courier portal activates after the initial evening sorting scan at the regional hub (typically 6:00 PM – 9:00 PM).
+                  </p>
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Use AWB <span className="font-mono font-bold text-slate-700">{awbText}</span> to track here.
+                You can also open{' '}
+                <span className="font-semibold text-slate-700">Track on ST Courier website</span> to view the official courier scans once hub sorting begins.
+              </p>
+            </div>
           )}
         </div>
 
