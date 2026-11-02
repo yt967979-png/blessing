@@ -581,16 +581,30 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         </div>
 
         {/* Search Bar & Multi-Select Action Bar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="relative w-full lg:w-96 min-w-[280px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by Order #, Name, Phone, City, or AWB..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-[#2874f0] focus:bg-white text-slate-900 shadow-inner"
+              className={`w-full pl-10 ${
+                search && /\d{5,}/.test(search) ? 'pr-28' : search ? 'pr-8' : 'pr-4'
+              } py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-[#2874f0] focus:bg-white text-slate-900 font-bold placeholder:text-slate-400 placeholder:font-normal shadow-inner`}
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className={`absolute ${
+                  search && /\d{5,}/.test(search) ? 'right-24' : 'right-2.5'
+                } top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-slate-200 transition-colors cursor-pointer text-xs`}
+                title="Clear search"
+              >
+                ✕
+              </button>
+            )}
             {search && /\d{5,}/.test(search) && (
               <button
                 type="button"
@@ -730,7 +744,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
               className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>+ New WhatsApp Order</span>
+              <span>New WhatsApp Order</span>
             </button>
           </div>
 
