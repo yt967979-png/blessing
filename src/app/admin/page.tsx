@@ -16,7 +16,7 @@ import { authHeaders } from '@/lib/clientAuth';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import AdminUsersTab from '@/components/admin/AdminUsersTab';
 import AdminSidebar, { AdminTab, ADMIN_TAB_KEYS } from '@/components/admin/AdminSidebar';
-import { adminFulfillmentBucket } from '@/lib/orderStatus';
+import { adminFulfillmentBucket, isDispatchedOrShipped } from '@/lib/orderStatus';
 import AdminHeader from '@/components/admin/AdminHeader';
 import OverviewSection from '@/components/admin/OverviewSection';
 import OrdersSection from '@/components/admin/OrdersSection';
@@ -805,6 +805,11 @@ function AdminPageInner() {
                 const o = orders.find((x) => x.orderId === orderId || x.id === orderId);
                 if (o) {
                   const isUnpack = newStatus.toLowerCase().includes('confirm') || newStatus.toLowerCase().includes('unpack');
+                  const isPack = newStatus.toLowerCase().includes('pack');
+                  if ((isUnpack || isPack) && isDispatchedOrShipped(o)) {
+                    showToast(`❌ Order #${o.orderId} is already dispatched. Dispatched orders cannot be changed to ${newStatus}.`);
+                    return;
+                  }
                   const label = isUnpack ? 'Unpacked (Confirmed)' : newStatus;
                   await handleUpdateOrderStatus(
                     o,

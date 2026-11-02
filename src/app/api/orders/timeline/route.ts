@@ -80,7 +80,7 @@ export async function POST(request: Request) {
     const meta = STAGE_META[status];
     const statusLabel = meta.label;
 
-    const transitionCheck = canTransitionOrderStatus(order.order_status, statusLabel);
+    const transitionCheck = canTransitionOrderStatus(order.order_status, statusLabel, order.awb_number);
     if (!transitionCheck.allowed) {
       return NextResponse.json({ error: transitionCheck.reason }, { status: 400 });
     }

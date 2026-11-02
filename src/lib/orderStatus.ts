@@ -157,6 +157,50 @@ export function adminFulfillmentBucket(order: OrderStatusLike | null | undefined
   return 'pending';
 }
 
+/**
+ * True if the order status or record indicates the parcel has already been dispatched,
+ * handed to courier, is in transit, out for delivery, delivered, or in RTO.
+ */
+export function isOrderDispatched(statusOrOrder: string | OrderStatusLike | null | undefined): boolean {
+  if (!statusOrOrder) return false;
+  if (typeof statusOrOrder === 'object') {
+    if (isRecordCancelled(statusOrOrder)) return false;
+    const bucket = adminFulfillmentBucket(statusOrOrder);
+    if (bucket === 'dispatched' || bucket === 'delivered') return true;
+    return isOrderDispatched(fulfillmentStatus(statusOrOrder));
+  }
+  const s = String(statusOrOrder).trim().toLowerCase();
+  if (isOrderCancelled(s)) return false;
+  return (
+    s.includes('dispatch') ||
+    s.includes('handed') ||
+    s.includes('transit') ||
+    s.includes('out for delivery') ||
+    s.includes('ofd') ||
+    s.includes('attempt') ||
+    s.includes('delivered') ||
+    s === 'dlv' ||
+    s.includes('rto')
+  );
+}
+
+/**
+ * True if the order is dispatched or already has a valid tracking / AWB number.
+ */
+export function isDispatchedOrShipped(
+  order: (OrderStatusLike & { awb_number?: string | null; trackingNumber?: string | null }) | string | null | undefined
+): boolean {
+  if (!order) return false;
+  if (typeof order === 'object') {
+    if (isRecordCancelled(order)) return false;
+    const awb = order.awb_number || order.trackingNumber;
+    if (awb && !String(awb).startsWith('SHP-') && !String(awb).toLowerCase().includes('pending')) {
+      return true;
+    }
+  }
+  return isOrderDispatched(order);
+}
+
 /** Customer-facing headline that matches ST last-mile, not a fake GPS label. */
 export function customerCourierHeadline(status: string | null | undefined): string {
   const raw = String(status || '').trim();
@@ -241,7 +285,8 @@ export function logOrderStateTransition(opts: {
  */
 export function canTransitionOrderStatus(
   currentStatus: string | null | undefined,
-  nextStatus: string | null | undefined
+  nextStatus: string | null | undefined,
+  currentAwb?: string | null | undefined
 ): { allowed: boolean; reason?: string } {
   const current = String(currentStatus || '').trim().toLowerCase();
   const next = String(nextStatus || '').trim().toLowerCase();
@@ -282,6 +327,25 @@ export function canTransitionOrderStatus(
     return {
       allowed: false,
       reason: `Cannot transition a Returned order to "${nextStatus}". Returned orders are terminal.`,
+    };
+  }
+
+  // Dispatched order cannot regress to Packed or Unpacked (Confirmed / Order Placed / Pending)
+  const isCurrentlyDispatched =
+    isOrderDispatched(current) ||
+    (Boolean(currentAwb) && !String(currentAwb).startsWith('SHP-') && !String(currentAwb).toLowerCase().includes('pending'));
+
+  const isNextPackedOrUnpacked =
+    next.includes('pack') ||
+    next.includes('confirm') ||
+    next.includes('order placed') ||
+    next.includes('pending') ||
+    next === 'unpacked';
+
+  if (isCurrentlyDispatched && isNextPackedOrUnpacked) {
+    return {
+      allowed: false,
+      reason: `Order is already dispatched with ST Courier. It cannot be reverted back to "${nextStatus}".`,
     };
   }
 

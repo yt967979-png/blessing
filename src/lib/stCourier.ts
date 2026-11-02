@@ -488,20 +488,25 @@ export async function syncOrderByAwb(docketInput: string): Promise<{
 }
 
 /** Sync all open orders that have a real AWB */
-export async function syncAllActiveAwbOrders(): Promise<{ checked: number; updated: number }> {
+export async function syncAllActiveAwbOrders(limit: number = 80): Promise<{ checked: number; updated: number }> {
   const client = await getDbClient();
   let rows: any[] = [];
+  const safeLimit = Math.max(10, Math.min(Number(limit) || 80, 200));
   try {
     if (!client) return { checked: 0, updated: 0 };
     const res = await client.query(
-      `SELECT DISTINCT awb_number FROM orders
+      `SELECT awb_number, MIN(updated_at) as last_checked
+       FROM orders
        WHERE awb_number IS NOT NULL
          AND awb_number NOT ILIKE 'SHP-%'
          AND COALESCE(order_status, '') NOT ILIKE 'Delivered'
          AND COALESCE(order_status, '') NOT ILIKE '%RTO%'
          AND COALESCE(order_status, '') NOT ILIKE '%cancel%'
          AND COALESCE(order_status, '') NOT ILIKE '%awaiting confirmation%'
-       LIMIT 40`
+       GROUP BY awb_number
+       ORDER BY MIN(updated_at) ASC NULLS FIRST
+       LIMIT $1`,
+      [safeLimit]
     );
     rows = res.rows;
   } finally {

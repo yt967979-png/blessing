@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, ...one });
   }
 
-  const result = await syncAllActiveAwbOrders();
+  const result = await syncAllActiveAwbOrders(body?.limit ? Number(body.limit) : 80);
   return NextResponse.json({
     success: true,
     message: `Checked ${result.checked} shipments, updated ${result.updated}.`,

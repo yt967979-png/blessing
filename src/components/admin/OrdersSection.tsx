@@ -37,7 +37,14 @@ import { PackingPickListModal } from './PackingPickListModal';
 import { CustomerPhoneLookupModal } from './CustomerPhoneLookupModal';
 import { QuickDispatchScanner } from './QuickDispatchScanner';
 import type { Product } from '@/context/StoreContext';
-import { adminFulfillmentBucket, fulfillmentStatus, isRecordCancelled, isParcelDelivered } from '@/lib/orderStatus';
+import {
+  adminFulfillmentBucket,
+  fulfillmentStatus,
+  isRecordCancelled,
+  isParcelDelivered,
+  isDispatchedOrShipped,
+  isOrderDispatched,
+} from '@/lib/orderStatus';
 import { formatIndianDateTime } from '@/lib/indianTime';
 
 interface OrderItem {
@@ -338,14 +345,15 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
   const handleBatchMarkPacked = async () => {
     const selectedOrders = orders.filter((o) => selectedIds.has(o.id) && !isRecordCancelled(o));
-    if (selectedOrders.length === 0) {
-      onShowToast('No packable orders selected (cancelled orders are skipped).');
+    const eligible = selectedOrders.filter((o) => !isDispatchedOrShipped(o));
+    if (eligible.length === 0) {
+      onShowToast('Dispatched or cancelled orders cannot be marked as Packed.');
       return;
     }
     setBatchActionLoading(true);
     let successCount = 0;
     try {
-      for (const o of selectedOrders) {
+      for (const o of eligible) {
         await onUpdateStatus(o.id, 'Packed');
         successCount++;
       }
@@ -360,14 +368,15 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
   const handleBatchMarkUnpacked = async () => {
     const selectedOrders = orders.filter((o) => selectedIds.has(o.id) && !isRecordCancelled(o));
-    if (selectedOrders.length === 0) {
-      onShowToast('No orders selected to unpack.');
+    const eligible = selectedOrders.filter((o) => !isDispatchedOrShipped(o));
+    if (eligible.length === 0) {
+      onShowToast('Dispatched orders cannot be unpacked.');
       return;
     }
     setBatchActionLoading(true);
     let successCount = 0;
     try {
-      for (const o of selectedOrders) {
+      for (const o of eligible) {
         await onUpdateStatus(o.id, 'Confirmed');
         successCount++;
       }
@@ -382,7 +391,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
   const handleSelectAllUnpacked = () => {
     const unpacked = filteredOrders.filter(
-      (o) => adminFulfillmentBucket(o) === 'pending' && !isRecordCancelled(o)
+      (o) => adminFulfillmentBucket(o) === 'pending' && !isRecordCancelled(o) && !isDispatchedOrShipped(o)
     );
     if (unpacked.length === 0) {
       onShowToast('No unpacked orders found in this view.');
@@ -394,10 +403,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
   const handleSelectAllPacked = () => {
     const packed = filteredOrders.filter(
-      (o) => adminFulfillmentBucket(o) === 'packed' && !isRecordCancelled(o)
+      (o) => adminFulfillmentBucket(o) === 'packed' && !isRecordCancelled(o) && !isDispatchedOrShipped(o)
     );
     if (packed.length === 0) {
-      onShowToast('No packed orders found in this view.');
+      onShowToast('No un-dispatched packed orders found in this view.');
       return;
     }
     setSelectedIds(new Set(packed.map((o) => o.id)));
@@ -405,6 +414,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   };
 
   const handleUnpackSingleOrder = async (order: Order) => {
+    if (isDispatchedOrShipped(order)) {
+      onShowToast(`❌ Order #${order.orderId} is dispatched with ST Courier and cannot be unpacked.`);
+      return;
+    }
     if (actionLoadingId) return;
     setActionLoadingId(order.id);
     try {
@@ -421,6 +434,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   };
 
   const handlePackSingleOrder = async (order: Order) => {
+    if (isDispatchedOrShipped(order)) {
+      onShowToast(`❌ Order #${order.orderId} is already dispatched and cannot be changed back to Packed.`);
+      return;
+    }
     if (actionLoadingId) return;
     setActionLoadingId(order.id);
     try {
@@ -708,10 +725,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                   type="button"
                   onClick={async () => {
                     const packed = filteredOrders.filter(
-                      (o) => adminFulfillmentBucket(o) === 'packed' && !isRecordCancelled(o)
+                      (o) => adminFulfillmentBucket(o) === 'packed' && !isRecordCancelled(o) && !isDispatchedOrShipped(o)
                     );
                     if (packed.length === 0) {
-                      onShowToast('No packed orders found.');
+                      onShowToast('No packed (un-dispatched) orders found to unpack.');
                       return;
                     }
                     if (!confirm(`Are you sure you want to unpack all ${packed.length} packed orders?`)) return;
@@ -979,7 +996,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                         <td className="p-3.5 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Pack / Unpack action button */}
-                            {adminFulfillmentBucket(order) === 'packed' && !hasAwb && (
+                            {adminFulfillmentBucket(order) === 'packed' && !hasAwb && !isDispatchedOrShipped(order) && (
                               <button
                                 type="button"
                                 disabled={actionLoadingId === order.id}
@@ -991,7 +1008,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                                 <span>Unpack</span>
                               </button>
                             )}
-                            {adminFulfillmentBucket(order) === 'pending' && !isRecordCancelled(order) && (
+                            {adminFulfillmentBucket(order) === 'pending' && !isRecordCancelled(order) && !isDispatchedOrShipped(order) && (
                               <button
                                 type="button"
                                 disabled={actionLoadingId === order.id}
@@ -1097,7 +1114,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                   <div className="border-t border-slate-100 pt-2 flex items-center justify-between text-xs">
                     <span className="font-mono font-bold text-slate-900">{fmt(order.totalAmount)}</span>
                     <div className="flex items-center gap-1.5">
-                      {adminFulfillmentBucket(order) === 'packed' && !hasAwb && (
+                      {adminFulfillmentBucket(order) === 'packed' && !hasAwb && !isDispatchedOrShipped(order) && (
                         <button
                           type="button"
                           disabled={actionLoadingId === order.id}
@@ -1109,7 +1126,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                           <span>Unpack</span>
                         </button>
                       )}
-                      {adminFulfillmentBucket(order) === 'pending' && !isRecordCancelled(order) && (
+                      {adminFulfillmentBucket(order) === 'pending' && !isRecordCancelled(order) && !isDispatchedOrShipped(order) && (
                         <button
                           type="button"
                           disabled={actionLoadingId === order.id}
@@ -1459,13 +1476,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                     !activeDrawerOrder.trackingNumber.startsWith('SHP-') &&
                     !activeDrawerOrder.trackingNumber.toLowerCase().includes('pending')
                   );
-                  const drawerFmtStatus = (fulfillmentStatus(activeDrawerOrder) || activeDrawerOrder.orderStatus || '').toLowerCase();
-                  const isDispatched =
-                    drawerFmtStatus.includes('transit') ||
-                    drawerFmtStatus.includes('handed') ||
-                    drawerFmtStatus.includes('delivery') ||
-                    drawerFmtStatus.includes('delivered') ||
-                    drawerFmtStatus.includes('rto');
+                  const isDispatched = hasAwb || isDispatchedOrShipped(activeDrawerOrder);
 
                   if (isRecordCancelled(activeDrawerOrder)) {
                     return (
@@ -1479,16 +1490,16 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                     );
                   }
 
-                  if (hasAwb || isDispatched) {
+                  if (isDispatched) {
                     return (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 text-xs space-y-1.5">
                         <div className="flex items-center gap-2 text-slate-900 font-bold">
                           <Truck className="w-4 h-4 text-[#2874f0] shrink-0" />
-                          <span>Handed to ST Courier — Non-Refundable</span>
+                          <span>Handed to ST Courier — Dispatched & Locked</span>
                         </div>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
                           ST Courier AWB <strong className="font-mono text-slate-800">{activeDrawerOrder.trackingNumber || 'Assigned'}</strong> is active.
-                          Because this parcel has been handed over to ST Courier, no cancellation, return, or refund is permitted.
+                          Because this parcel has been dispatched, it cannot be unpacked, reverted to packed, cancelled, or refunded.
                         </p>
                       </div>
                     );

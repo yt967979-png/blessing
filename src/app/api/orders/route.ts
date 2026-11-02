@@ -857,7 +857,7 @@ export async function PATCH(request: NextRequest) {
       });
     }
 
-    const transitionCheck = canTransitionOrderStatus(currentStatus, newStatus);
+    const transitionCheck = canTransitionOrderStatus(currentStatus, newStatus, existing.rows[0].awb_number);
     if (!transitionCheck.allowed) {
       return NextResponse.json(
         { error: transitionCheck.reason },
