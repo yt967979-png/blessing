@@ -33,10 +33,11 @@ interface OrderItem { title: string; qty: number; price?: number; subtotal?: num
 interface Order {
   orderId: string; id: string; customerName: string; customerPhone: string;
   customerAltPhone?: string;
-  address: string; city: string; pincode: string; state?: string; totalAmount: number;
+  address: string; city: string; district?: string; pincode: string; state?: string; totalAmount: number;
   paymentMethod: string; paymentStatus: string; courierStatus: string;
   trackingNumber: string; shipmentId: string; isOfficialAwb: boolean;
   trackingUrl: string; courierName: string; items: OrderItem[]; createdAt: string;
+  orderedAt?: string;
   isCancelled?: boolean; orderStatus?: string;
 }
 

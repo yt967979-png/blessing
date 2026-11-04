@@ -63,6 +63,7 @@ interface Order {
   customerAltPhone?: string;
   address: string;
   city: string;
+  district?: string;
   pincode: string;
   state?: string;
   totalAmount: number;
@@ -76,9 +77,25 @@ interface Order {
   courierName: string;
   items: OrderItem[];
   createdAt: string;
+  orderedAt?: string;
   isCancelled?: boolean;
   orderStatus?: string;
   orderSource?: string;
+}
+
+/** Formats or returns the customer order placement date and time in IST */
+function displayOrderDate(order: { createdAt?: string | null; orderedAt?: string | null }): string {
+  if (order.orderedAt) {
+    const formatted = formatIndianDateTime(order.orderedAt);
+    if (formatted && formatted !== '—') return formatted;
+  }
+  const raw = String(order.createdAt || '').trim();
+  if (!raw) return '—';
+  if (raw.includes('IST') || raw.includes(',') || /[A-Za-z]{3}/.test(raw)) {
+    return raw;
+  }
+  const formatted = formatIndianDateTime(raw);
+  return formatted && formatted !== '—' ? formatted : raw;
 }
 
 interface OrdersSectionProps {
@@ -255,7 +272,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
       if (channelFilter === 'razorpay' && isWa) return false;
       if (channelFilter === 'whatsapp' && !isWa) return false;
 
-      // Search match
+      // Search match: Order #, Name, Phone, City, District, PIN code, State, Address, AWB
+      const cleanDigits = q.replace(/\D/g, '');
+      const matchPincode = cleanDigits.length >= 3 && String(o.pincode || '').includes(cleanDigits);
+
       const matchSearch =
         !q ||
         o.orderId.toLowerCase().includes(q) ||
@@ -264,6 +284,11 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         o.customerPhone.includes(q) ||
         String(o.customerAltPhone || '').includes(q) ||
         o.city.toLowerCase().includes(q) ||
+        String(o.district || '').toLowerCase().includes(q) ||
+        String(o.pincode || '').toLowerCase().includes(q) ||
+        matchPincode ||
+        String(o.state || '').toLowerCase().includes(q) ||
+        String(o.address || '').toLowerCase().includes(q) ||
         o.trackingNumber?.toLowerCase().includes(q);
 
       const matchStatus = statusFilter === 'all' || bucket === statusFilter;
@@ -598,17 +623,17 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         </div>
 
         {/* Search Bar & Multi-Select Action Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative w-full lg:w-96 min-w-[280px]">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
+          <div className="relative w-full xl:w-[420px] shrink-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search by Order #, Name, Phone, City, or AWB..."
+              placeholder="Search by Order #, Name, Phone, District, PIN, City..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className={`w-full pl-10 ${
                 search && /\d{5,}/.test(search) ? 'pr-28' : search ? 'pr-8' : 'pr-4'
-              } py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-[#2874f0] focus:bg-white text-slate-900 font-bold placeholder:text-slate-400 placeholder:font-normal shadow-inner`}
+              } py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none focus:border-[#2874f0] focus:bg-white text-slate-900 font-bold placeholder:text-slate-400 placeholder:font-normal shadow-inner transition-all`}
             />
             {search && (
               <button
@@ -638,7 +663,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap xl:justify-end">
             {/* 0. Fast Camera Dispatch Scanner */}
             <button
               type="button"
@@ -899,12 +924,13 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
                         {/* Order ID & Date */}
                         <td className="p-3.5 font-mono">
-                          <span className="font-bold text-slate-900 block">
+                          <span className="font-bold text-slate-900 block text-xs">
                             #{order.orderId}
                           </span>
-                          <span className="text-[10px] text-slate-500 font-medium block whitespace-nowrap">
-                            {formatIndianDateTime(order.createdAt)}
-                          </span>
+                          <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-sans mt-0.5 whitespace-nowrap" title="Order Placement Date & Time">
+                            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-semibold text-slate-700">{displayOrderDate(order)}</span>
+                          </div>
                           <div className="mt-1">
                             {order.orderSource === 'whatsapp' || String(order.orderId || '').includes('BPG-WA-') ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-[#25D366]/20 text-[#075E54] border border-[#25D366]/50 shadow-2xs">
@@ -918,13 +944,19 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                           </div>
                         </td>
 
-                        {/* Customer & City */}
+                        {/* Customer & Destination (City, District, PIN) */}
                         <td className="p-3.5">
-                          <span className="font-bold text-slate-900 block truncate max-w-[180px]">
+                          <span className="font-bold text-slate-900 block truncate max-w-[200px]">
                             {order.customerName}
                           </span>
-                          <span className="text-slate-500 text-[11px] block">
-                            {order.city} {order.pincode ? `(${order.pincode})` : ''} • {order.customerPhone}
+                          <span className="text-slate-600 text-[11px] block truncate max-w-[220px]">
+                            <MapPin className="w-3 h-3 text-slate-400 inline mr-0.5 -mt-0.5" />
+                            {order.city}
+                            {order.district && order.district.toLowerCase() !== order.city.toLowerCase() ? `, ${order.district}` : ''}
+                            {order.pincode ? ` (${order.pincode})` : ''}
+                          </span>
+                          <span className="text-slate-500 text-[10.5px] block">
+                            ☎ {order.customerPhone}
                           </span>
                         </td>
 
@@ -1101,10 +1133,22 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                     <OrderStatusStamp status={stampStatus} size="sm" />
                   </div>
 
+                  {/* Ordered Date Badge */}
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-600 font-medium bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-100">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>Ordered: <strong className="text-slate-800 font-semibold">{displayOrderDate(order)}</strong></span>
+                  </div>
+
                   <div className="border-t border-slate-100 pt-2 text-xs space-y-1">
                     <div className="font-bold text-slate-900">{order.customerName}</div>
-                    <div className="text-slate-500 text-[11px]">
-                      {order.city} — {order.pincode} • ☎ {order.customerPhone}
+                    <div className="text-slate-500 text-[11px] flex items-center gap-1 flex-wrap">
+                      <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span>
+                        {order.city}
+                        {order.district && order.district.toLowerCase() !== order.city.toLowerCase() ? `, ${order.district}` : ''}
+                        {order.pincode ? ` — ${order.pincode}` : ''}
+                      </span>
+                      <span>• ☎ {order.customerPhone}</span>
                     </div>
                     <div className="text-[11px] text-slate-600">
                       {order.items?.map((i) => `${i.qty}x ${i.title}`).join(', ')}
@@ -1328,6 +1372,10 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                   <span className="font-bold text-slate-900">
                     {fulfillmentStatus(activeDrawerOrder) || activeDrawerOrder.paymentStatus}
                   </span>
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-600 font-medium mt-1">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>Ordered: <strong className="text-slate-800 font-semibold">{displayOrderDate(activeDrawerOrder)}</strong></span>
+                  </div>
                 </div>
                 <OrderStatusStamp status={fulfillmentStatus(activeDrawerOrder)} />
               </div>
@@ -1353,7 +1401,9 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                   <p className="font-bold text-slate-900">{activeDrawerOrder.customerName}</p>
                   <p className="text-slate-600 leading-relaxed">{activeDrawerOrder.address}</p>
                   <p className="text-slate-600">
-                    {activeDrawerOrder.city} — <strong className="text-slate-900">{activeDrawerOrder.pincode}</strong>
+                    {activeDrawerOrder.city}
+                    {activeDrawerOrder.district && activeDrawerOrder.district.toLowerCase() !== activeDrawerOrder.city.toLowerCase() ? `, ${activeDrawerOrder.district}` : ''}
+                    {' — '}<strong className="text-slate-900">{activeDrawerOrder.pincode}</strong>
                   </p>
                   <div className="flex items-center justify-between pt-1">
                     <p className="text-blue-700 font-bold">

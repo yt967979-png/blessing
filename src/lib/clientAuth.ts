@@ -12,12 +12,12 @@ export function authHeaders(user: UserData | null, extra: Record<string, string>
 }
 
 export function authFormHeaders(user: UserData | null, extra: Record<string, string> = {}): Record<string, string> {
-  const headers: Record<string, string> = {
-    ...extra,
-  };
-  // Explicitly do not set Content-Type so browser computes multipart/form-data boundary
-  if (user?.token) {
-    headers.Authorization = `Bearer ${user.token}`;
+    const headers: Record<string, string> = {
+      ...extra,
+    };
+    // Explicitly do not set Content-Type so browser computes multipart/form-data boundary
+    if (user?.token) {
+      headers.Authorization = `Bearer ${user.token}`;
   }
   return headers;
 }

@@ -162,6 +162,7 @@ function mapOrderRow(o: any) {
     shippedAt: o.shipped_at ? formatIndianDateTime(o.shipped_at) : null,
     deliveredAt: o.delivered_at ? formatIndianDateTime(o.delivered_at) : null,
     createdAt: formatIndianDateTime(o.ordered_at || Date.now()),
+    orderedAt: o.ordered_at ? new Date(o.ordered_at).toISOString() : null,
   };
 }
 
