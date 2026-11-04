@@ -98,6 +98,55 @@ function displayOrderDate(order: { createdAt?: string | null; orderedAt?: string
   return formatted && formatted !== '—' ? formatted : raw;
 }
 
+/** Formats Date as YYYY-MM-DD in Asia/Kolkata timezone */
+function formatIstDateKey(date: Date): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+}
+
+/** Extracts YYYY-MM-DD in IST from an order for strict date-range comparison */
+function getOrderDateKey(order: { createdAt?: string | null; orderedAt?: string | null }): string {
+  if (order.orderedAt) {
+    const t = new Date(order.orderedAt).getTime();
+    if (!isNaN(t) && t > 0) {
+      return formatIstDateKey(new Date(t));
+    }
+  }
+
+  const raw = String(order.createdAt || '').trim();
+  if (!raw) return '';
+
+  const t = new Date(raw).getTime();
+  if (!isNaN(t) && t > 0) {
+    return formatIstDateKey(new Date(t));
+  }
+
+  const months: Record<string, string> = {
+    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+  };
+  const match = raw.match(/(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/);
+  if (match) {
+    const day = match[1].padStart(2, '0');
+    const month = months[match[2].toLowerCase()] || '01';
+    const year = match[3];
+    return `${year}-${month}-${day}`;
+  }
+
+  return '';
+}
+
 interface OrdersSectionProps {
   orders: Order[];
   ordersLoading: boolean;
@@ -149,6 +198,9 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [channelFilter, setChannelFilter] = useState<'all' | 'razorpay' | 'whatsapp'>('all');
+  const [dateFilterPreset, setDateFilterPreset] = useState<'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom'>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number | 'all'>(50);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -261,6 +313,60 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
     };
   }, [orders]);
 
+  // ── Date Preset and Boundaries (Asia/Kolkata IST) ──────────────────────────
+  const { targetStartDate, targetEndDate } = useMemo(() => {
+    const now = new Date();
+    const todayKey = formatIstDateKey(now);
+
+    if (dateFilterPreset === 'today') {
+      return { targetStartDate: todayKey, targetEndDate: todayKey };
+    }
+    if (dateFilterPreset === 'yesterday') {
+      const yKey = formatIstDateKey(new Date(now.getTime() - 24 * 3600 * 1000));
+      return { targetStartDate: yKey, targetEndDate: yKey };
+    }
+    if (dateFilterPreset === 'last7') {
+      const l7Key = formatIstDateKey(new Date(now.getTime() - 6 * 24 * 3600 * 1000));
+      return { targetStartDate: l7Key, targetEndDate: todayKey };
+    }
+    if (dateFilterPreset === 'thisMonth') {
+      const mKey = `${todayKey.slice(0, 8)}01`;
+      return { targetStartDate: mKey, targetEndDate: todayKey };
+    }
+    if (dateFilterPreset === 'custom') {
+      return {
+        targetStartDate: customStartDate || null,
+        targetEndDate: customEndDate || null,
+      };
+    }
+    return { targetStartDate: null, targetEndDate: null };
+  }, [dateFilterPreset, customStartDate, customEndDate]);
+
+  // ── Order counts per date preset ───────────────────────────────────────────
+  const dateCounts = useMemo(() => {
+    const now = new Date();
+    const todayKey = formatIstDateKey(now);
+    const yKey = formatIstDateKey(new Date(now.getTime() - 24 * 3600 * 1000));
+    const l7Key = formatIstDateKey(new Date(now.getTime() - 6 * 24 * 3600 * 1000));
+    const mKey = `${todayKey.slice(0, 8)}01`;
+
+    let today = 0;
+    let yesterday = 0;
+    let last7 = 0;
+    let thisMonth = 0;
+
+    orders.forEach((o) => {
+      const k = getOrderDateKey(o);
+      if (!k) return;
+      if (k === todayKey) today++;
+      if (k === yKey) yesterday++;
+      if (k >= l7Key && k <= todayKey) last7++;
+      if (k >= mKey && k <= todayKey) thisMonth++;
+    });
+
+    return { today, yesterday, last7, thisMonth };
+  }, [orders]);
+
   // ── Filtered orders ─────────────────────────────────────────────────────────
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -272,9 +378,20 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
       if (channelFilter === 'razorpay' && isWa) return false;
       if (channelFilter === 'whatsapp' && !isWa) return false;
 
-      // Search match: Order #, Name, Phone, City, District, PIN code, State, Address, AWB
+      // Date Range filter
+      if (targetStartDate || targetEndDate) {
+        const k = getOrderDateKey(o);
+        if (!k) return false;
+        if (targetStartDate && k < targetStartDate) return false;
+        if (targetEndDate && k > targetEndDate) return false;
+      }
+
+      // Search match: Order #, Name, Phone, City, District, PIN code, State, Address, AWB, Date
       const cleanDigits = q.replace(/\D/g, '');
       const matchPincode = cleanDigits.length >= 3 && String(o.pincode || '').includes(cleanDigits);
+      const matchDate =
+        q.length >= 3 &&
+        (displayOrderDate(o).toLowerCase().includes(q) || getOrderDateKey(o).includes(q));
 
       const matchSearch =
         !q ||
@@ -289,18 +406,19 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         matchPincode ||
         String(o.state || '').toLowerCase().includes(q) ||
         String(o.address || '').toLowerCase().includes(q) ||
-        o.trackingNumber?.toLowerCase().includes(q);
+        o.trackingNumber?.toLowerCase().includes(q) ||
+        matchDate;
 
       const matchStatus = statusFilter === 'all' || bucket === statusFilter;
 
       return matchSearch && matchStatus;
     });
-  }, [orders, search, statusFilter, channelFilter]);
+  }, [orders, search, statusFilter, channelFilter, targetStartDate, targetEndDate]);
 
   // Reset page when filter or search changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, statusFilter, channelFilter, pageSize]);
+  }, [search, statusFilter, channelFilter, dateFilterPreset, customStartDate, customEndDate, pageSize]);
 
   const totalPages = useMemo(() => {
     if (pageSize === 'all') return 1;
@@ -622,13 +740,188 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
           )}
         </div>
 
+        {/* Date Filter Sub-Bar (Today, Yesterday, Last 7 Days, This Month, Custom Range) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1.5 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1 flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <span>Date:</span>
+            </span>
+
+            {/* All Time */}
+            <button
+              type="button"
+              onClick={() => {
+                setDateFilterPreset('all');
+                setCustomStartDate('');
+                setCustomEndDate('');
+              }}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer ${
+                dateFilterPreset === 'all'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              All Time
+            </button>
+
+            {/* Today */}
+            <button
+              type="button"
+              onClick={() => setDateFilterPreset('today')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                dateFilterPreset === 'today'
+                  ? 'bg-[#2874f0] text-white shadow-xs'
+                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+              }`}
+              title="Filter orders placed today (IST)"
+            >
+              <span>Today</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${dateFilterPreset === 'today' ? 'bg-white/20 text-white' : 'bg-blue-200 text-blue-800'}`}>
+                {dateCounts.today}
+              </span>
+            </button>
+
+            {/* Yesterday */}
+            <button
+              type="button"
+              onClick={() => setDateFilterPreset('yesterday')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                dateFilterPreset === 'yesterday'
+                  ? 'bg-slate-800 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+              title="Filter orders placed yesterday (IST)"
+            >
+              <span>Yesterday</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${dateFilterPreset === 'yesterday' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                {dateCounts.yesterday}
+              </span>
+            </button>
+
+            {/* Last 7 Days */}
+            <button
+              type="button"
+              onClick={() => setDateFilterPreset('last7')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                dateFilterPreset === 'last7'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+              }`}
+              title="Filter orders placed in the past 7 days"
+            >
+              <span>Last 7 Days</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${dateFilterPreset === 'last7' ? 'bg-white/20 text-white' : 'bg-indigo-200 text-indigo-800'}`}>
+                {dateCounts.last7}
+              </span>
+            </button>
+
+            {/* This Month */}
+            <button
+              type="button"
+              onClick={() => setDateFilterPreset('thisMonth')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                dateFilterPreset === 'thisMonth'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-purple-50 text-purple-700 hover:bg-purple-100'
+              }`}
+              title="Filter orders placed this calendar month"
+            >
+              <span>This Month</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${dateFilterPreset === 'thisMonth' ? 'bg-white/20 text-white' : 'bg-purple-200 text-purple-800'}`}>
+                {dateCounts.thisMonth}
+              </span>
+            </button>
+
+            {/* Custom Range */}
+            <button
+              type="button"
+              onClick={() => setDateFilterPreset(dateFilterPreset === 'custom' ? 'all' : 'custom')}
+              className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                dateFilterPreset === 'custom'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
+              title="Select custom start and end dates"
+            >
+              <span>📅 Custom Range</span>
+              {(customStartDate || customEndDate) && (
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-black bg-white/25 text-white">
+                  Active
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Active Date Filter Reset Button */}
+          {dateFilterPreset !== 'all' && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-xl">
+                Filtered: {filteredOrders.length} order{filteredOrders.length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFilterPreset('all');
+                  setCustomStartDate('');
+                  setCustomEndDate('');
+                }}
+                className="text-[11px] font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                title="Reset to All Time"
+              >
+                ✕ Reset Date
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Custom Date Pickers Drawer (when Custom Range selected) */}
+        {dateFilterPreset === 'custom' && (
+          <div className="flex flex-wrap items-center gap-3 py-2 px-3.5 bg-amber-50/70 rounded-xl border border-amber-200 text-xs">
+            <span className="font-bold text-amber-900 text-xs flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-amber-700" />
+              <span>Select Date Range:</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <label className="text-[11px] font-bold text-amber-800 uppercase">From:</label>
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="px-2.5 py-1 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-900 outline-none focus:border-amber-600 shadow-2xs"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label className="text-[11px] font-bold text-amber-800 uppercase">To:</label>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="px-2.5 py-1 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-900 outline-none focus:border-amber-600 shadow-2xs"
+              />
+            </div>
+            {(customStartDate || customEndDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomStartDate('');
+                  setCustomEndDate('');
+                }}
+                className="text-amber-700 hover:text-amber-900 font-bold text-[11px] underline cursor-pointer ml-1"
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Search Bar & Multi-Select Action Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
           <div className="relative w-full xl:w-[420px] shrink-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search by Order #, Name, Phone, District, PIN, City..."
+              placeholder="Search by Order #, Name, Phone, District, PIN, City, Date..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className={`w-full pl-10 ${
@@ -856,13 +1149,33 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
           <p className="font-bold text-sm text-slate-800">
             {orders.length === 0
               ? 'Waiting for the first Razorpay order'
+              : dateFilterPreset !== 'all'
+              ? 'No orders found for the selected date range'
               : 'No orders match this filter'}
           </p>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
             {orders.length === 0
-              ? 'Paid checkouts appear here automatically. Use + New WhatsApp Order for phone orders.'
+              ? 'Paid checkouts appear here automatically. Use New WhatsApp Order for phone orders.'
+              : dateFilterPreset !== 'all'
+              ? 'Try switching to "All Time" or adjusting your search / custom dates.'
               : 'Try All Orders, or clear the search box.'}
           </p>
+          {dateFilterPreset !== 'all' && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFilterPreset('all');
+                  setCustomStartDate('');
+                  setCustomEndDate('');
+                }}
+                className="px-3.5 py-1.5 bg-[#2874f0] hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Show All Time Orders</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <>
