@@ -569,7 +569,7 @@ function AdminPageInner() {
     }
   };
 
-  // AWB assignment handler
+  // AWB assignment & correction handler
   const handleAssignAwb = async (orderId: string, awb: string) => {
     if (!user) return;
     const cleanAwb = awb.trim().toUpperCase();
@@ -592,14 +592,22 @@ function AdminPageInner() {
       });
       const data = await res.json();
       if (res.ok) {
-        showToast(`🚚 ST Courier AWB ${cleanAwb} assigned & dispatched`);
+        if (data.isAwbCorrection) {
+          showToast(`✏️ AWB corrected to ${cleanAwb} for #${orderId}`);
+        } else {
+          showToast(`🚚 ST Courier AWB ${cleanAwb} assigned & dispatched`);
+        }
         broadcastOrderSignal({ orderId, awb: cleanAwb, status: 'Dispatched' });
         loadLiveOrders();
       } else {
         showToast(`❌ ${data.error || 'Failed to assign AWB'}`);
+        throw new Error(data.error || 'Failed to assign AWB');
       }
-    } catch {
-      showToast('❌ Network error assigning AWB');
+    } catch (e: any) {
+      if (!e.message?.startsWith('❌')) {
+        showToast('❌ Network error assigning AWB');
+      }
+      throw e;
     }
   };
 

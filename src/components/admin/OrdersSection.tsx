@@ -215,6 +215,15 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [orderToEdit, setOrderToEdit] = useState<Order | null>(null);
 
+  // ── AWB Editing & Correction State ──────────────────────────────────────────
+  const [editingAwbOrderId, setEditingAwbOrderId] = useState<string | null>(null);
+  const [editingAwbValue, setEditingAwbValue] = useState('');
+  const [drawerEditingAwb, setDrawerEditingAwb] = useState(false);
+  const [drawerAwbInput, setDrawerAwbInput] = useState('');
+  const [orderToEditAwb, setOrderToEditAwb] = useState<Order | null>(null);
+  const [modalAwbInput, setModalAwbInput] = useState('');
+  const [modalOpenWhatsApp, setModalOpenWhatsApp] = useState(true);
+
   const handleOrderAddressUpdated = (updatedOrder: Order) => {
     if (activeDrawerOrder?.id === updatedOrder.id) {
       setActiveDrawerOrder(updatedOrder);
@@ -645,6 +654,107 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
       }
     } finally {
       setAwbSaving((prev) => ({ ...prev, [orderId]: false }));
+    }
+  };
+
+  // ── Core AWB Update & Correction Logic ─────────────────────────────────────
+  const handleUpdateAwb = async (orderId: string, newAwb: string, openWhatsApp = true) => {
+    const docket = newAwb.trim().toUpperCase();
+    if (!docket) {
+      onShowToast('Please enter an ST Courier docket number');
+      return false;
+    }
+    const targetOrder = orders.find((o) => o.id === orderId || o.orderId === orderId);
+    const prevAwb = targetOrder?.trackingNumber;
+    const isCorrection = Boolean(prevAwb && prevAwb.toUpperCase() !== docket);
+
+    if (prevAwb && prevAwb.toUpperCase() === docket) {
+      onShowToast(`AWB ${docket} is already assigned (no change).`);
+      return true;
+    }
+
+    setAwbSaving((prev) => ({ ...prev, [orderId]: true }));
+    try {
+      await onAssignAwb(orderId, docket);
+
+      // Optimistically update active drawer order if open
+      if (activeDrawerOrder && (activeDrawerOrder.id === orderId || activeDrawerOrder.orderId === orderId)) {
+        setActiveDrawerOrder((prev) =>
+          prev
+            ? {
+                ...prev,
+                trackingNumber: docket,
+                trackingUrl: `https://stcourier.com/track/shipment?docket=${encodeURIComponent(docket)}`,
+                courierStatus: 'Dispatched',
+                orderStatus: prev.orderStatus || 'Dispatched',
+              }
+            : null
+        );
+      }
+
+      if (openWhatsApp && targetOrder) {
+        const waUrl = buildWhatsAppAwbShareUrl({
+          orderNumber: targetOrder.orderId || targetOrder.id,
+          customerName: targetOrder.customerName,
+          customerPhone: targetOrder.customerPhone,
+          customerAltPhone: targetOrder.customerAltPhone,
+          trackingNumber: docket,
+          courierName: targetOrder.courierName || 'ST Courier Express',
+          items: targetOrder.items,
+          address: targetOrder.address,
+          city: targetOrder.city,
+          pincode: targetOrder.pincode,
+          state: targetOrder.state,
+          totalAmount: targetOrder.totalAmount,
+          paymentMethod: targetOrder.paymentMethod,
+          paymentStatus: targetOrder.paymentStatus,
+        });
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
+
+      onShowToast(
+        isCorrection
+          ? `✏️ AWB corrected to ${docket} for Order #${targetOrder?.orderId || orderId}!`
+          : `🚚 ST Courier AWB ${docket} saved!`
+      );
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setAwbSaving((prev) => ({ ...prev, [orderId]: false }));
+    }
+  };
+
+  const handleStartEditAwb = (order: Order) => {
+    setEditingAwbOrderId(order.id);
+    setEditingAwbValue(order.trackingNumber || '');
+  };
+
+  const handleCancelEditAwb = () => {
+    setEditingAwbOrderId(null);
+    setEditingAwbValue('');
+  };
+
+  const handleSaveInlineEditAwb = async (orderId: string) => {
+    const success = await handleUpdateAwb(orderId, editingAwbValue, false);
+    if (success) {
+      handleCancelEditAwb();
+    }
+  };
+
+  const handleSaveDrawerEditedAwb = async () => {
+    if (!activeDrawerOrder) return;
+    const success = await handleUpdateAwb(activeDrawerOrder.id, drawerAwbInput, true);
+    if (success) {
+      setDrawerEditingAwb(false);
+    }
+  };
+
+  const handleSaveModalEditedAwb = async () => {
+    if (!orderToEditAwb) return;
+    const success = await handleUpdateAwb(orderToEditAwb.id, modalAwbInput, modalOpenWhatsApp);
+    if (success) {
+      setOrderToEditAwb(null);
     }
   };
 
@@ -1290,8 +1400,41 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
                         {/* ST Courier AWB */}
                         <td className="p-3.5 font-mono">
-                          {hasAwb ? (
-                            <div className="flex items-center gap-1.5">
+                          {editingAwbOrderId === order.id ? (
+                            <div className="flex items-center gap-1 max-w-[210px] animate-fade-slide-up">
+                              <input
+                                type="text"
+                                placeholder="Correct AWB"
+                                value={editingAwbValue}
+                                onChange={(e) => setEditingAwbValue(e.target.value.toUpperCase())}
+                                className="w-28 px-2 py-1 text-[11px] font-mono font-bold bg-white border-2 border-[#2874f0] rounded-lg outline-none text-slate-900 shadow-2xs"
+                                autoFocus
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveInlineEditAwb(order.id);
+                                  if (e.key === 'Escape') handleCancelEditAwb();
+                                }}
+                              />
+                              <button
+                                type="button"
+                                disabled={awbSaving[order.id]}
+                                onClick={() => handleSaveInlineEditAwb(order.id)}
+                                className="px-2 py-1 bg-[#2874f0] hover:bg-blue-700 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer"
+                                title="Save corrected AWB"
+                              >
+                                {awbSaving[order.id] ? '...' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={awbSaving[order.id]}
+                                onClick={handleCancelEditAwb}
+                                className="p-1 text-slate-400 hover:text-slate-700 text-xs rounded-lg hover:bg-slate-100 cursor-pointer"
+                                title="Cancel"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ) : hasAwb ? (
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <a
                                 href={order.trackingUrl || `https://stcourier.com/track/shipment?docket=${encodeURIComponent(order.trackingNumber)}`}
                                 target="_blank"
@@ -1302,6 +1445,14 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                                 <span>{order.trackingNumber}</span>
                                 <ExternalLink className="w-3 h-3" />
                               </a>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditAwb(order)}
+                                className="p-1 rounded-md bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-800 border border-slate-200 hover:border-amber-300 transition-all inline-flex items-center justify-center cursor-pointer shadow-2xs"
+                                title={`Edit / Correct AWB #${order.trackingNumber} for Order #${order.orderId}`}
+                              >
+                                <Pencil className="w-3 h-3 text-amber-600" />
+                              </button>
                               <a
                                 href={getWhatsAppShareUrl(order)}
                                 target="_blank"
@@ -1467,6 +1618,41 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                       {order.items?.map((i) => `${i.qty}x ${i.title}`).join(', ')}
                     </div>
                   </div>
+
+                  {/* ST Courier AWB Tracking & Edit Badge (Mobile) */}
+                  {hasAwb && (
+                    <div className="flex items-center justify-between bg-purple-50/80 border border-purple-200/80 px-2.5 py-1.5 rounded-xl text-xs">
+                      <div className="flex items-center gap-1.5 text-purple-900 font-mono font-bold">
+                        <Truck className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                        <span>AWB: {order.trackingNumber}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={order.trackingUrl || `https://stcourier.com/track/shipment?docket=${encodeURIComponent(order.trackingNumber)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2 py-0.5 text-purple-700 hover:text-purple-900 bg-white border border-purple-200 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-0.5"
+                          title="Track on ST Courier"
+                        >
+                          <span>Track</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOrderToEditAwb(order);
+                            setModalAwbInput(order.trackingNumber || '');
+                            setModalOpenWhatsApp(true);
+                          }}
+                          className="px-2 py-0.5 bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          title="Edit / Correct AWB Docket Number"
+                        >
+                          <Pencil className="w-2.5 h-2.5 text-amber-600" />
+                          <span>Edit AWB</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="border-t border-slate-100 pt-2 flex items-center justify-between text-xs">
                     <span className="font-mono font-bold text-slate-900">{fmt(order.totalAmount)}</span>
@@ -1782,20 +1968,97 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                     Cancelled — do not ship. AWB assignment is locked.
                   </p>
                 ) : activeDrawerOrder.trackingNumber ? (
-                  <div className="space-y-2">
-                    <p className="font-mono text-xs">
-                      Docket: <strong className="text-blue-700">{activeDrawerOrder.trackingNumber}</strong>
-                    </p>
-                    <a
-                      href={activeDrawerOrder.trackingUrl || `https://stcourier.com/track/view?docket=${activeDrawerOrder.trackingNumber}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-mono font-bold text-blue-600 hover:underline"
-                    >
-                      <span>Track on ST Courier Portal</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
+                  drawerEditingAwb ? (
+                    <div className="space-y-2.5 p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl animate-fade-slide-up">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                          <Pencil className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Correct / Edit AWB Number</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDrawerEditingAwb(false)}
+                          className="text-slate-400 hover:text-slate-700 text-xs p-1 rounded hover:bg-amber-100 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        If a wrong or mismatched docket was typed or scanned, enter the corrected ST Courier docket below:
+                      </p>
+                      <div className="space-y-2">
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="e.g. 64403021525"
+                            value={drawerAwbInput}
+                            onChange={(e) => setDrawerAwbInput(e.target.value.toUpperCase())}
+                            className="flex-1 px-3 py-2 bg-white border-2 border-amber-400 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:border-amber-600 shadow-2xs"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveDrawerEditedAwb();
+                              if (e.key === 'Escape') setDrawerEditingAwb(false);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={awbSaving[activeDrawerOrder.id]}
+                            onClick={handleSaveDrawerEditedAwb}
+                            className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-mono font-bold text-xs rounded-lg transition-colors cursor-pointer shadow-xs"
+                          >
+                            {awbSaving[activeDrawerOrder.id] ? 'Saving...' : 'Update AWB'}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDrawerEditingAwb(false)}
+                          className="text-[11px] text-slate-500 hover:text-slate-800 font-semibold underline cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="font-mono text-xs">
+                          Docket: <strong className="text-blue-700 font-bold">{activeDrawerOrder.trackingNumber}</strong>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerAwbInput(activeDrawerOrder.trackingNumber || '');
+                            setDrawerEditingAwb(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shadow-2xs"
+                          title="Edit or correct this AWB"
+                        >
+                          <Pencil className="w-3 h-3 text-amber-600" />
+                          <span>Edit AWB</span>
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-3 pt-0.5">
+                        <a
+                          href={activeDrawerOrder.trackingUrl || `https://stcourier.com/track/view?docket=${encodeURIComponent(activeDrawerOrder.trackingNumber)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-mono font-bold text-blue-600 hover:underline"
+                        >
+                          <span>Track on ST Courier Portal</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                        <a
+                          href={getWhatsAppShareUrl(activeDrawerOrder)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#128C7E] hover:underline"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                          <span>Share on WhatsApp</span>
+                        </a>
+                      </div>
+                    </div>
+                  )
                 ) : (
                   <div className="space-y-2">
                     <label className="block text-[11px] text-slate-500 font-mono">
@@ -2054,6 +2317,107 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         onOrderUpdated={handleOrderAddressUpdated}
         onShowToast={onShowToast}
       />
+
+      {/* ─── Edit / Correct ST Courier AWB Modal ───────────────────────── */}
+      {orderToEditAwb && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+                <Truck className="w-5 h-5 text-[#2874f0]" />
+                <span>Edit ST Courier AWB</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderToEditAwb(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Fixing Wrong or Mismatched Docket Number</span>
+              </p>
+              <p className="text-[11px] leading-relaxed text-amber-800">
+                If the wrong ST Courier barcode sticker was scanned or typed during dispatch, enter the correct docket number below. The customer&apos;s tracking link and order timeline will be updated immediately.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-semibold">Order Number:</span>
+                <span className="font-mono font-bold text-slate-900">#{orderToEditAwb.orderId}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-semibold">Student:</span>
+                <span className="font-bold text-slate-900">{orderToEditAwb.customerName}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-semibold">Current AWB:</span>
+                <span className="font-mono font-bold text-red-600 line-through">
+                  {orderToEditAwb.trackingNumber || 'None'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Corrected ST Courier Docket Number:
+              </label>
+              <input
+                type="text"
+                value={modalAwbInput}
+                onChange={(e) => setModalAwbInput(e.target.value.toUpperCase())}
+                placeholder="e.g. 64403021525 or STC241568974"
+                className="w-full px-3.5 py-2.5 bg-white border-2 border-[#2874f0] rounded-xl text-sm font-mono font-bold text-slate-900 outline-none focus:ring-2 focus:ring-blue-100 shadow-inner"
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveModalEditedAwb();
+                  if (e.key === 'Escape') setOrderToEditAwb(null);
+                }}
+              />
+              <p className="text-[10.5px] text-slate-500">
+                Must match the physical barcode sticker affixed to the parcel box.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="checkbox"
+                id="modalOpenWhatsApp"
+                checked={modalOpenWhatsApp}
+                onChange={(e) => setModalOpenWhatsApp(e.target.checked)}
+                className="w-4 h-4 rounded text-[#2874f0] border-slate-300 focus:ring-blue-500 cursor-pointer"
+              />
+              <label htmlFor="modalOpenWhatsApp" className="text-xs text-slate-700 font-medium cursor-pointer">
+                Open WhatsApp with updated tracking link after saving
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setOrderToEditAwb(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={awbSaving[orderToEditAwb.id]}
+                onClick={handleSaveModalEditedAwb}
+                className="px-4 py-2 bg-[#2874f0] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>{awbSaving[orderToEditAwb.id] ? 'Updating...' : 'Save Corrected AWB'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

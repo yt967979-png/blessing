@@ -922,7 +922,11 @@ export async function PATCH(request: NextRequest) {
     );
 
     const isUnpackAction = norm === 'unpacked' || (norm === 'confirmed' && String(currentStatus).toLowerCase().includes('pack'));
-    const timelineRemarks = awbNumber
+    const prevAwb = existing.rows[0].awb_number;
+    const isAwbCorrection = Boolean(prevAwb && awbNumber && prevAwb.toUpperCase() !== awbNumber.toUpperCase());
+    const timelineRemarks = isAwbCorrection
+      ? `Admin corrected AWB from [${prevAwb}] to [${awbNumber}]`
+      : awbNumber
       ? `Dispatched via ${courierName} (AWB: ${awbNumber})`
       : isUnpackAction
       ? `Admin unpacked parcel (reverted to Confirmed queue)`
@@ -983,7 +987,15 @@ export async function PATCH(request: NextRequest) {
       );
     } catch (_) {}
 
-    return NextResponse.json({ success: true, orderId, status: newStatus, awbNumber, trackingUrl });
+    return NextResponse.json({
+      success: true,
+      orderId,
+      status: newStatus,
+      awbNumber,
+      trackingUrl,
+      isAwbCorrection,
+      previousAwb: prevAwb || null,
+    });
   } catch (err: any) {
     void recordSystemError({
       endpoint: '/api/orders [PATCH]',
