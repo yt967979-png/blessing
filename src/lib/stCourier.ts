@@ -3,7 +3,7 @@ import { broadcastOrderChange, notifyOrderChanged } from '@/app/api/orders/strea
 
 /** Official ST Courier docket formats */
 export const VALID_DOCKET_PATTERN =
-  /^(STC[0-9]{9}|STCOE[0-9]{7,10}|[A-Z]{2,3}[0-9]{8,12}|[0-9]{10,13})$/;
+  /^(STC[0-9]{8,11}|STCOE[0-9]{7,11}|[A-Z]{2,3}[0-9]{7,12}|[0-9]{8,14})$/;
 
 export type OrderStageLabel =
   | 'Order Placed'

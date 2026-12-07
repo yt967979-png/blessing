@@ -13,6 +13,7 @@ WorkingDirectory=/opt/blessing
 EnvironmentFile=-/etc/blessing.env
 Environment=NODE_ENV=production
 Environment=PORT=%i
+Environment=NODE_OPTIONS=--max-old-space-size=1024
 ExecStartPre=/usr/bin/test -d /opt/blessing/.next
 ExecStart=/usr/bin/node /opt/blessing/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port %i
 Restart=always
@@ -21,6 +22,8 @@ TimeoutStopSec=15
 KillSignal=SIGTERM
 KillMode=mixed
 LimitNOFILE=65535
+MemoryHigh=1100M
+MemoryMax=1350M
 
 [Install]
 WantedBy=multi-user.target

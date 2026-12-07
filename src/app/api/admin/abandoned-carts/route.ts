@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
           ac.created_at,
           ac.updated_at,
           (
-            ac.reminded = TRUE AND EXISTS (
+            EXISTS (
               SELECT 1 FROM orders o 
               LEFT JOIN users u ON o.user_id = u.id
               WHERE (
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
                 OR (u.phone IS NOT NULL AND u.phone = ac.phone)
                 OR (o.shipping_address ILIKE '%' || ac.phone || '%')
               )
-              AND o.created_at >= ac.created_at
+              AND (o.created_at >= ac.created_at - INTERVAL '4 hours' OR o.ordered_at >= ac.created_at - INTERVAL '4 hours')
             )
           ) as converted
         FROM abandoned_carts ac

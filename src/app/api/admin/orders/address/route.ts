@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { getDbClient, releaseDbClient } from '@/lib/db';
 import { verifyAdminRequest, forbiddenResponse, unauthorizedResponse } from '@/lib/serverSecurity';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export async function PATCH(request: Request) {
   const auth = await verifyAdminRequest(request);
   if (!auth.isAdmin) {
@@ -23,9 +26,14 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Order ID is required' }, { status: 400 });
     }
 
+    const rawOrderId = String(orderId || '').trim();
+    const cleanOrderId = rawOrderId.replace(/^#/, '').trim();
+
     const res = await client.query(
-      `SELECT id, order_number, user_id, shipping_address, order_status FROM orders WHERE id = $1 OR order_number = $1 LIMIT 1`,
-      [orderId]
+      `SELECT id, order_number, user_id, shipping_address, order_status FROM orders
+       WHERE id = $1 OR order_number = $1 OR id = $2 OR order_number = $2 OR LOWER(order_number) = LOWER($2)
+       LIMIT 1`,
+      [rawOrderId, cleanOrderId]
     );
 
     if (!res.rows?.length) {
@@ -120,10 +128,33 @@ export async function PATCH(request: Request) {
       admin_edited_at: new Date().toISOString(),
     };
 
-    await client.query(
-      `UPDATE orders SET shipping_address = $1, updated_at = NOW() WHERE id = $2`,
-      [JSON.stringify(updatedAddrObj), orderRow.id]
+    const updateRes = await client.query(
+      `UPDATE orders 
+       SET shipping_address = $1, 
+           updated_at = NOW() 
+       WHERE id = $2 OR order_number = $3 OR order_number = $4
+       RETURNING id, order_number, shipping_address, updated_at`,
+      [JSON.stringify(updatedAddrObj), orderRow.id, orderRow.order_number, cleanOrderId]
     );
+
+    if (!updateRes.rows?.length) {
+      releaseDbClient(client);
+      return NextResponse.json(
+        { error: `Database update failed: order ${cleanOrderId} not found or no rows affected` },
+        { status: 500 }
+      );
+    }
+
+    // If order has an associated address_id in addresses table, sync it as well
+    if (orderRow.address_id) {
+      await client.query(
+        `UPDATE addresses 
+         SET student_name = $1, full_name = $1, phone = $2, alternate_phone = $3, 
+             address_line1 = $4, city = $5, district = $6, pincode = $7 
+         WHERE id = $8`,
+        [studentName, phone, alternatePhone, fullAddress, city, district, pincode, orderRow.address_id]
+      ).catch(() => {});
+    }
 
     // Timeline event
     const eventId = `tl-edit-${Date.now()}`;
@@ -148,11 +179,31 @@ export async function PATCH(request: Request) {
       await notifyOrderChanged(event);
     } catch (_) {}
 
-    return NextResponse.json({
-      success: true,
-      orderId: orderRow.order_number || orderRow.id,
-      shippingAddress: updatedAddrObj,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        id: orderRow.id,
+        orderId: orderRow.order_number || orderRow.id,
+        customerName: studentName,
+        customerPhone: phone,
+        customerAltPhone: alternatePhone,
+        address: fullAddress,
+        city,
+        taluk,
+        district,
+        state,
+        pincode,
+        landmark,
+        parentName,
+        email,
+        shippingAddress: updatedAddrObj,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }
+    );
   } catch (err: any) {
     if (client) releaseDbClient(client);
     return NextResponse.json({ error: err.message || 'Failed to update address' }, { status: 500 });

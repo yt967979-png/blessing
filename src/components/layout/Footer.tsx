@@ -177,9 +177,9 @@ export const Footer = () => {
       </div>
 
       {/* Bottom Legal & Payment Badges Bar */}
-      <div className="border-t border-white/10 bg-[#000812] pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:py-5">
+      <div className="border-t border-white/10 bg-[#000812] pt-5 pb-4">
         <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center gap-3 text-slate-400 text-xs font-semibold text-center md:text-left">
-          <div>
+          <div className="space-y-0.5">
             <span>© 2026 Blessing Power Guide. All Rights Reserved.</span>
             <span className="text-slate-500 block sm:inline sm:ml-2">Official State Board &amp; CBSE Guides.</span>
           </div>
@@ -192,6 +192,22 @@ export const Footer = () => {
               🚚 ST Courier Express
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Prominent Centered Website & SEO Attribution */}
+      <div className="border-t border-white/5 bg-[#000408] py-3.5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-4 text-center">
+        <div className="max-w-7xl mx-auto px-4 flex items-center justify-center gap-1 text-xs text-slate-300 font-medium">
+          <span>Website &amp; SEO done by</span>
+          <a
+            href="https://yogeshportfolio.pages.dev"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-amber-400 hover:text-amber-300 font-black underline decoration-amber-400/60 hover:decoration-amber-300 transition-all inline-flex items-center gap-1 ml-1"
+          >
+            <span>Yogesh</span>
+            <span className="text-[11px] font-bold">↗</span>
+          </a>
         </div>
       </div>
     </footer>

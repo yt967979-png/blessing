@@ -441,10 +441,23 @@ export const AbandonedCartsSection: React.FC<AbandonedCartsSectionProps> = ({
                   <span className="text-xs font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
                     +91 {cart.phone}
                   </span>
-                  <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {timeAgo(cart.updatedAt || cart.createdAt)}
+                  <span
+                    className="text-[11px] text-slate-500 font-medium flex items-center gap-1"
+                    title={cart.createdAt ? new Date(cart.createdAt).toLocaleString('en-IN') : ''}
+                  >
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    <span>{timeAgo(cart.createdAt || cart.updatedAt)}</span>
                   </span>
+
+                  {cart.updatedAt && Date.now() - new Date(cart.updatedAt).getTime() < 3 * 60 * 1000 && (
+                    <span
+                      className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full flex items-center gap-1"
+                      title="Customer was active in the cart in the last 3 minutes"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <span>Active now</span>
+                    </span>
+                  )}
 
                   {cart.converted ? (
                     <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full flex items-center gap-1">

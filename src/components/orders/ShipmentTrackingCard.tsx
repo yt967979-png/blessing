@@ -88,6 +88,9 @@ type Props = {
   lastUpdatedAt?: string | null;
   onRefresh?: () => void;
   refreshing?: boolean;
+  awbCorrected?: boolean;
+  previousAwb?: string | null;
+  correctionNote?: string | null;
 };
 
 /**
@@ -112,6 +115,9 @@ export function ShipmentTrackingCard({
   lastUpdatedAt,
   onRefresh,
   refreshing,
+  awbCorrected,
+  previousAwb,
+  correctionNote,
 }: Props) {
   const [copied, setCopied] = useState(false);
   const list = normalizeScans(scans);
@@ -169,6 +175,24 @@ export function ShipmentTrackingCard({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      {awbCorrected && (
+        <div className="bg-amber-50 border-b border-amber-200 p-3 sm:px-4 text-xs text-amber-900 flex items-start gap-2.5 animate-fade-slide-up">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-bold text-amber-900 text-xs">
+              AWB Docket Updated
+            </p>
+            <p className="text-[11px] text-amber-800 leading-relaxed">
+              {correctionNote || (
+                <>
+                  The ST Courier docket for Order #{orderId} was corrected{previousAwb ? ` from ${previousAwb}` : ''} to{' '}
+                  <strong className="font-mono font-bold text-amber-950 underline">{awbText}</strong>. Showing live tracking for the updated docket.
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+      )}
       <div className="bg-gradient-to-br from-[#001B3A] to-[#0044AA] text-white p-4 sm:p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

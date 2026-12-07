@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Blessing Power Guide Watchdog every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=blessing-watchdog.service
+
+[Install]
+WantedBy=timers.target

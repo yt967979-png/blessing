@@ -1,7 +1,20 @@
 import { getRedisClient } from '@/lib/redis';
 
-// Fallback in-memory map if Redis is temporarily offline
+// Fallback in-memory map if Redis is temporarily offline (bounded to prevent OOM)
 const inMemoryPings = new Map<string, { time: number; type: string }>();
+const MAX_IN_MEMORY_PINGS = 5000;
+
+function recordInMemoryPing(visitorId: string, now: number, cutoff: number, category: string) {
+  inMemoryPings.delete(visitorId);
+  inMemoryPings.set(visitorId, { time: now, type: category });
+  for (const [id, item] of inMemoryPings.entries()) {
+    if (item.time < cutoff || inMemoryPings.size > MAX_IN_MEMORY_PINGS) {
+      inMemoryPings.delete(id);
+    } else if (inMemoryPings.size <= MAX_IN_MEMORY_PINGS) {
+      break;
+    }
+  }
+}
 
 function getTodayKey() {
   const d = new Date();
@@ -99,16 +112,12 @@ export async function recordVisitorPing(opts: {
         );
       }
     } catch {
-      // Redis failover: record in memory
-      inMemoryPings.set(opts.visitorId, { time: now, type: category });
+      // Redis failover: record in memory (bounded + pruned)
+      recordInMemoryPing(opts.visitorId, now, cutoff, category);
     }
   } else {
-    // In-memory fallback
-    inMemoryPings.set(opts.visitorId, { time: now, type: category });
-    // Prune in-memory older than 60s
-    for (const [id, item] of inMemoryPings.entries()) {
-      if (item.time < cutoff) inMemoryPings.delete(id);
-    }
+    // In-memory fallback (bounded + pruned)
+    recordInMemoryPing(opts.visitorId, now, cutoff, category);
   }
 }
 

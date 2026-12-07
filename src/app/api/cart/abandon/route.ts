@@ -61,13 +61,13 @@ export async function POST(request: NextRequest) {
     client = await getDbClient();
     const id = `ac-${phone}`;
     await client.query(
-      `INSERT INTO abandoned_carts (id, user_id, phone, name, cart_json, reminded, updated_at)
-       VALUES ($1, $2, $3, $4, $5, FALSE, NOW())
+      `INSERT INTO abandoned_carts (id, user_id, phone, name, cart_json, reminded, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, FALSE, NOW(), NOW())
        ON CONFLICT (id) DO UPDATE SET
          cart_json = EXCLUDED.cart_json,
-         name = EXCLUDED.name,
+         name = COALESCE(NULLIF(EXCLUDED.name, ''), abandoned_carts.name),
          user_id = COALESCE(EXCLUDED.user_id, abandoned_carts.user_id),
-         reminded = FALSE,
+         reminded = abandoned_carts.reminded,
          updated_at = NOW()`,
       [id, userId, phone, name, JSON.stringify(consolidatedCart)]
     );

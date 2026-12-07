@@ -1,4 +1,7 @@
 import { NextResponse, NextRequest } from 'next/server';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 import { getDbClient, releaseDbClient } from '@/lib/db';
 import { broadcastOrderChange, notifyOrderChanged } from '@/app/api/orders/stream/route';
 import { notifyStockChanged } from '@/app/api/stock/stream/route';
@@ -163,6 +166,8 @@ function mapOrderRow(o: any) {
     deliveredAt: o.delivered_at ? formatIndianDateTime(o.delivered_at) : null,
     createdAt: formatIndianDateTime(o.ordered_at || Date.now()),
     orderedAt: o.ordered_at ? new Date(o.ordered_at).toISOString() : null,
+    updatedAt: o.updated_at ? new Date(o.updated_at).toISOString() : null,
+    adminEditedAt: addrObj?.admin_edited_at || null,
   };
 }
 
@@ -249,7 +254,11 @@ export async function GET(request: Request) {
 
     const { queryDb } = await import('@/lib/db');
     const res = await queryDb(query, params);
-    return NextResponse.json(res.rows.map(mapOrderRow));
+    return NextResponse.json(res.rows.map(mapOrderRow), {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      },
+    });
   } catch (err: any) {
     console.error('Error fetching orders from DB:', err);
     return NextResponse.json({ error: 'Could not load orders' }, { status: 500 });
@@ -827,7 +836,69 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const newStatus = status || (awbNumber ? 'Dispatched' : 'Handed to ST Courier');
+    // ── Dedicated AWB Clearing Action ──────────────────────────────────────────
+    if (body.clearAwb === true || (rawAwb === '' && body.action === 'clear_awb')) {
+      const prevAwb = existing.rows[0].awb_number;
+      await client.query(
+        `UPDATE orders
+         SET awb_number = NULL,
+             tracking_url = NULL,
+             courier_status = NULL,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [existing.rows[0].id]
+      );
+      try {
+        await client.query(
+          `INSERT INTO order_timeline (id, order_id, status, remarks, awb_number, hub_city, created_at)
+           VALUES ($1, $2, $3, $4, NULL, $5, NOW())`,
+          [
+            `tl-${Date.now()}`,
+            existing.rows[0].id,
+            currentStatus,
+            `Admin unassigned / cleared AWB docket [${prevAwb || 'None'}] for re-assignment`,
+            'Chennai Hub',
+          ]
+        );
+      } catch (_) {}
+
+      const event = {
+        type: 'ORDER_UPDATED',
+        orderId: existing.rows[0].order_number || orderId,
+        status: currentStatus,
+        awbNumber: null,
+        userId: existing.rows[0].user_id ? String(existing.rows[0].user_id) : null,
+        timestamp: Date.now(),
+      };
+      try {
+        broadcastOrderChange(event);
+        await notifyOrderChanged(event);
+      } catch (_) {}
+
+      return NextResponse.json({
+        success: true,
+        orderId,
+        clearedAwb: true,
+        previousAwb: prevAwb || null,
+        status: currentStatus,
+      });
+    }
+
+    const prevAwb = existing.rows[0].awb_number;
+    const isAwbCorrection = Boolean(prevAwb && awbNumber && prevAwb.toUpperCase() !== awbNumber.toUpperCase());
+
+    const isCurrentlyAdvanced =
+      currentStatus === 'In Transit' ||
+      currentStatus === 'Out for Delivery' ||
+      currentStatus === 'Delivered';
+
+    const rawNewStatus = status || (awbNumber ? 'Dispatched' : 'Handed to ST Courier');
+    // If correcting AWB on an already dispatched/transit/delivered order, preserve current progress
+    const newStatus =
+      isAwbCorrection && isCurrentlyAdvanced && (!status || status === 'Dispatched')
+        ? currentStatus
+        : rawNewStatus;
+
     if (isOrderCancelled(newStatus)) {
       return NextResponse.json(
         { error: 'Use POST /api/orders/cancel (admin only; Razorpay refund for paid orders).' },
@@ -881,7 +952,7 @@ export async function PATCH(request: NextRequest) {
         if (dupCheck.rows.length > 0) {
           return NextResponse.json(
             {
-              error: `AWB ${awbNumber} is already assigned to active Order #${dupCheck.rows[0].order_number}. Each shipment requires a unique ST Courier AWB.`,
+              error: `AWB ${awbNumber} is already assigned to active Order #${dupCheck.rows[0].order_number}. Each shipment requires a unique ST Courier AWB. Clear or edit it on #${dupCheck.rows[0].order_number} first if swapping.`,
             },
             { status: 409 }
           );
@@ -922,10 +993,8 @@ export async function PATCH(request: NextRequest) {
     );
 
     const isUnpackAction = norm === 'unpacked' || (norm === 'confirmed' && String(currentStatus).toLowerCase().includes('pack'));
-    const prevAwb = existing.rows[0].awb_number;
-    const isAwbCorrection = Boolean(prevAwb && awbNumber && prevAwb.toUpperCase() !== awbNumber.toUpperCase());
     const timelineRemarks = isAwbCorrection
-      ? `Admin corrected AWB from [${prevAwb}] to [${awbNumber}]`
+      ? `Admin corrected AWB from [${prevAwb || 'None'}] to [${awbNumber}]`
       : awbNumber
       ? `Dispatched via ${courierName} (AWB: ${awbNumber})`
       : isUnpackAction
@@ -986,6 +1055,12 @@ export async function PATCH(request: NextRequest) {
         request
       );
     } catch (_) {}
+
+    if (isOfficial && awbNumber) {
+      import('@/lib/stCourier').then(({ syncOrderByAwb }) => {
+        void syncOrderByAwb(awbNumber);
+      }).catch(() => {});
+    }
 
     return NextResponse.json({
       success: true,

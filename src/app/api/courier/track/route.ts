@@ -21,7 +21,8 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const docket = cleanDocket(searchParams.get('docket') || '');
+  const rawDocket = searchParams.get('docket') || searchParams.get('awb') || searchParams.get('trackingNumber') || '';
+  const docket = cleanDocket(rawDocket);
   const orderId = searchParams.get('orderId') || '';
   const action = searchParams.get('action') || '';
 

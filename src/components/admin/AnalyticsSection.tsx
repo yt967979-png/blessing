@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   IndianRupee,
   TrendingUp,
@@ -16,7 +16,21 @@ import {
   FileSpreadsheet,
   ArrowUpRight,
   Zap,
+  MapPin,
+  Filter,
 } from 'lucide-react';
+import {
+  GstOrderLike,
+  GstEligibilityScope,
+  GstUqcOption,
+  getAvailableGstMonths,
+  formatMonthLabel,
+  filterGstEligibleOrders,
+  generateGstr1HsnCsv,
+  generateGstr1B2csCsv,
+  generateDetailedGstLedgerCsv,
+  triggerCsvDownload,
+} from '@/lib/gstExport';
 
 export interface AnalyticsSummary {
   totalOrders: number;
@@ -96,6 +110,8 @@ interface AnalyticsSectionProps {
   onSetRange: (days: number) => void;
   onRefresh: () => void;
   onExportCsv: () => void;
+  orders?: GstOrderLike[];
+  onToast?: (msg: string) => void;
 }
 
 const fmt = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -113,9 +129,69 @@ export default function AnalyticsSection({
   onSetRange,
   onRefresh,
   onExportCsv,
+  orders = [],
+  onToast,
 }: AnalyticsSectionProps) {
   const [chartMode, setChartMode] = useState<'revenue' | 'orders'>('revenue');
   const [hoveredPoint, setHoveredPoint] = useState<DailyPoint | null>(null);
+
+  // GSTR-1 Portal Filing Filters
+  const availableGstMonths = useMemo(() => getAvailableGstMonths(orders), [orders]);
+  const [gstMonth, setGstMonth] = useState<string>('ALL');
+  const [gstScope, setGstScope] = useState<GstEligibilityScope>('paid_active');
+  const [gstUqc, setGstUqc] = useState<GstUqcOption>('BOU-BOOKS');
+
+  useEffect(() => {
+    if (availableGstMonths.length > 0 && gstMonth === 'ALL') {
+      setGstMonth(availableGstMonths[0]);
+    }
+  }, [availableGstMonths]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const eligibleGstOrders = useMemo(
+    () => filterGstEligibleOrders(orders, gstMonth, gstScope),
+    [orders, gstMonth, gstScope]
+  );
+
+  const hsnData = useMemo(
+    () => generateGstr1HsnCsv(eligibleGstOrders, gstUqc),
+    [eligibleGstOrders, gstUqc]
+  );
+
+  const b2csData = useMemo(
+    () => generateGstr1B2csCsv(eligibleGstOrders),
+    [eligibleGstOrders]
+  );
+
+  const handleDownloadHsn = () => {
+    if (eligibleGstOrders.length === 0) {
+      onToast?.('No eligible orders for selected GST period');
+      return;
+    }
+    const suffix = gstMonth === 'ALL' ? 'ALL' : gstMonth;
+    triggerCsvDownload(hsnData.csv, `Blessing_GSTR1_HSN_4901_${suffix}.csv`);
+    onToast?.('📥 GSTR-1 HSN Summary CSV downloaded');
+  };
+
+  const handleDownloadB2cs = () => {
+    if (eligibleGstOrders.length === 0) {
+      onToast?.('No eligible orders for selected GST period');
+      return;
+    }
+    const suffix = gstMonth === 'ALL' ? 'ALL' : gstMonth;
+    triggerCsvDownload(b2csData.csv, `Blessing_GSTR1_B2CS_${suffix}.csv`);
+    onToast?.('📥 GSTR-1 B2CS State Summary CSV downloaded');
+  };
+
+  const handleDownloadDetailedGst = () => {
+    if (eligibleGstOrders.length === 0) {
+      onExportCsv();
+      return;
+    }
+    const suffix = gstMonth === 'ALL' ? 'ALL' : gstMonth;
+    const csv = generateDetailedGstLedgerCsv(eligibleGstOrders);
+    triggerCsvDownload(csv, `Blessing_Detailed_GST_Ledger_${suffix}.csv`);
+    onToast?.('📥 Detailed GST Audit Ledger CSV downloaded');
+  };
 
   const summary = analytics?.summary || {
     totalOrders: 0,
@@ -192,11 +268,32 @@ export default function AnalyticsSection({
 
           <button
             type="button"
-            onClick={onExportCsv}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+            onClick={handleDownloadHsn}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+            title="Download GSTR-1 Table 12 HSN Summary CSV (HSN 4901)"
           >
-            <Download className="w-4 h-4" />
-            <span>Export GST Ledger CSV</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>HSN CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadB2cs}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+            title="Download GSTR-1 Table 7 B2CS State Summary CSV"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>B2CS CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadDetailedGst}
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+            title="Download Detailed Order-by-Order Audit CSV"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Detailed Ledger</span>
           </button>
 
           {/* Time range quick filters */}
@@ -690,26 +787,190 @@ export default function AnalyticsSection({
         </div>
       </div>
 
-      {/* ─── GST Accounting Card ─────────────────────────────────────────────────── */}
-      <div className="bg-gradient-to-br from-slate-900 to-[#001B3A] text-white rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="space-y-2 max-w-xl">
-          <div className="inline-flex items-center gap-1.5 bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full text-xs font-bold border border-emerald-500/30">
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Audited Accounting Ledger</span>
+      {/* ─── GSTR-1 Return Filing & Portal CSV Export Center ─────────────────────── */}
+      <div className="bg-gradient-to-br from-slate-900 to-[#001B3A] text-white rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full text-xs font-bold border border-emerald-500/30">
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>GSTR-1 Portal Direct Upload Formats (HSN 4901 &bull; 0% Exempt)</span>
+            </div>
+            <h3 className="font-black text-xl text-white">GSTR-1 Monthly Return Filing &amp; CA Ledger</h3>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Export ready-to-upload CSV files formatted strictly for the GST Portal / GST Offline Tool (Table 12 HSN Summary &amp; Table 7 B2CS State Summary), plus the full order-by-order audit ledger.
+            </p>
           </div>
-          <h3 className="font-black text-xl text-white">GST Sales Ledger & Chartered Accountant Report</h3>
-          <p className="text-xs text-slate-300 leading-relaxed">
-            Download one-click tax-compliant CSV reports with exact customer details, state jurisdiction, ST Courier docket numbers, and itemized textbook sales for monthly GST return filing.
-          </p>
+
+          {/* Filter Controls */}
+          <div className="flex flex-wrap items-center gap-2.5 bg-white/5 p-3 rounded-2xl border border-white/10">
+            <div className="flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-slate-400" />
+              <select
+                aria-label="Select GST Filing Month"
+                value={gstMonth}
+                onChange={(e) => setGstMonth(e.target.value)}
+                className="bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/15 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+              >
+                <option value="ALL">All Months</option>
+                {availableGstMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthLabel(m)} ({m})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <select
+              aria-label="Order Eligibility Scope"
+              value={gstScope}
+              onChange={(e) => setGstScope(e.target.value as GstEligibilityScope)}
+              className="bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/15 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+            >
+              <option value="paid_active">Paid &amp; Confirmed Sales</option>
+              <option value="delivered_only">Delivered Orders Only</option>
+              <option value="all_active">All Active (Excl. Cancelled)</option>
+            </select>
+
+            <select
+              aria-label="Select HSN UQC Code"
+              value={gstUqc}
+              onChange={(e) => setGstUqc(e.target.value as GstUqcOption)}
+              className="bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/15 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+            >
+              <option value="BOU-BOOKS">UQC: BOU-BOOKS</option>
+              <option value="NOS-NUMBERS">UQC: NOS-NUMBERS</option>
+            </select>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={onExportCsv}
-          className="px-6 py-3.5 bg-white hover:bg-slate-100 text-slate-900 rounded-2xl font-black text-xs flex items-center justify-center gap-2 shadow-lg transition-transform hover:scale-105 cursor-pointer shrink-0"
-        >
-          <Download className="w-4 h-4 text-[#2874f0]" />
-          <span>DOWNLOAD GST LEDGER (.CSV)</span>
-        </button>
+
+        {/* Live Previews of the 2 Official GSTR-1 Sheets */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Format 1: HSN Table 12 Preview */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                    Format 1 &bull; Table 12
+                  </span>
+                  <h4 className="font-extrabold text-sm text-white">HSN-wise Summary of Outward Supplies</h4>
+                </div>
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  {eligibleGstOrders.length} orders
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl bg-slate-950/60 border border-white/10 p-3">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="text-slate-400 border-b border-white/10">
+                      <th className="pb-1.5 pr-3 font-semibold">HSN</th>
+                      <th className="pb-1.5 pr-3 font-semibold">Description</th>
+                      <th className="pb-1.5 pr-3 font-semibold">UQC</th>
+                      <th className="pb-1.5 pr-3 font-semibold text-right">Total Qty</th>
+                      <th className="pb-1.5 pr-3 font-semibold text-right">Total Value</th>
+                      <th className="pb-1.5 pr-3 font-semibold text-right">Taxable Value</th>
+                      <th className="pb-1.5 font-semibold text-right">Rate / Taxes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="text-white font-bold">
+                      <td className="pt-2 pr-3 font-mono text-emerald-400">{hsnData.summary.hsn}</td>
+                      <td className="pt-2 pr-3">{hsnData.summary.description}</td>
+                      <td className="pt-2 pr-3 font-mono text-slate-300">{hsnData.summary.uqc}</td>
+                      <td className="pt-2 pr-3 text-right">{hsnData.summary.totalQuantity}</td>
+                      <td className="pt-2 pr-3 text-right text-emerald-300">{fmt(hsnData.summary.totalValue)}</td>
+                      <td className="pt-2 pr-3 text-right text-emerald-300">{fmt(hsnData.summary.taxableValue)}</td>
+                      <td className="pt-2 text-right font-mono text-slate-400">0% / ₹0</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDownloadHsn}
+              className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-lg transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>DOWNLOAD HSN SUMMARY (.CSV)</span>
+            </button>
+          </div>
+
+          {/* Format 2: B2CS Table 7 Preview */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                    Format 2 &bull; Table 7
+                  </span>
+                  <h4 className="font-extrabold text-sm text-white">B2C (Others) Summary by Place Of Supply</h4>
+                </div>
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
+                  <MapPin className="w-3 h-3" />
+                  {b2csData.rows.length} {b2csData.rows.length === 1 ? 'State' : 'States'}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto max-h-36 overflow-y-auto rounded-xl bg-slate-950/60 border border-white/10 p-3">
+                {b2csData.rows.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-3">
+                    No eligible orders for selected period &amp; filter.
+                  </p>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead>
+                      <tr className="text-slate-400 border-b border-white/10">
+                        <th className="pb-1.5 pr-3 font-semibold">Type</th>
+                        <th className="pb-1.5 pr-3 font-semibold">Place Of Supply</th>
+                        <th className="pb-1.5 pr-3 font-semibold text-center">Rate</th>
+                        <th className="pb-1.5 pr-3 font-semibold text-right">Orders</th>
+                        <th className="pb-1.5 font-semibold text-right">Taxable Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {b2csData.rows.map((row) => (
+                        <tr key={row.placeOfSupply} className="text-white font-bold">
+                          <td className="py-1.5 pr-3 font-mono text-sky-400">{row.type}</td>
+                          <td className="py-1.5 pr-3">{row.placeOfSupply}</td>
+                          <td className="py-1.5 pr-3 text-center text-slate-400">{row.rate}</td>
+                          <td className="py-1.5 pr-3 text-right text-slate-300">{row.orderCount}</td>
+                          <td className="py-1.5 text-right text-sky-300">{fmt(row.taxableValue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDownloadB2cs}
+              className="w-full py-3 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-lg transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>DOWNLOAD B2CS SUMMARY (.CSV)</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Footer row for Detailed CA Audit Ledger */}
+        <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-[11px] text-slate-400">
+            Need row-by-row invoice numbers, student details, and ST Courier AWB numbers for your Chartered Accountant?
+          </p>
+          <button
+            type="button"
+            onClick={handleDownloadDetailedGst}
+            className="px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-900 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer shrink-0"
+          >
+            <Download className="w-4 h-4 text-[#2874f0]" />
+            <span>DOWNLOAD DETAILED ORDER LEDGER (.CSV)</span>
+          </button>
+        </div>
       </div>
     </div>
   );

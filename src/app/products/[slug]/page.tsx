@@ -11,9 +11,25 @@ export const revalidate = 60;
 
 type Props = { params: Promise<{ slug: string }> };
 
-// In-process cache to avoid DB roundtrips for repeated requests
+// In-process cache to avoid DB roundtrips for repeated requests (bounded to prevent OOM)
 const metaMemoryCache = new Map<string, { data: any; timestamp: number }>();
 const META_TTL_MS = 60_000; // 1 minute local process cache
+const MAX_META_CACHE_KEYS = 200;
+
+function setMetaMemoryCache(key: string, data: any, now: number) {
+  if (metaMemoryCache.has(key)) {
+    metaMemoryCache.delete(key);
+  }
+  metaMemoryCache.set(key, { data, timestamp: now });
+  if (metaMemoryCache.size > MAX_META_CACHE_KEYS) {
+    for (const [k, v] of metaMemoryCache.entries()) {
+      if (now - v.timestamp >= META_TTL_MS || metaMemoryCache.size > MAX_META_CACHE_KEYS) {
+        metaMemoryCache.delete(k);
+      }
+      if (metaMemoryCache.size <= MAX_META_CACHE_KEYS) break;
+    }
+  }
+}
 
 export function invalidateMetaMemoryCache(slug?: string) {
   if (slug) {
@@ -50,8 +66,8 @@ async function getBookMeta(slug: string) {
   try {
     const redisVal = (await redisGetJson<any>(`book_meta:${cleanSlug}`)) || (await redisGetJson<any>(`book_meta:${hyphenSlug}`));
     if (redisVal) {
-      metaMemoryCache.set(cleanSlug, { data: redisVal, timestamp: now });
-      metaMemoryCache.set(hyphenSlug, { data: redisVal, timestamp: now });
+      setMetaMemoryCache(cleanSlug, redisVal, now);
+      setMetaMemoryCache(hyphenSlug, redisVal, now);
       return redisVal;
     }
   } catch {}
@@ -105,7 +121,7 @@ async function getBookMeta(slug: string) {
       class_standard: extractedClass,
     };
 
-    metaMemoryCache.set(cleanSlug, { data: result, timestamp: now });
+    setMetaMemoryCache(cleanSlug, result, now);
     void redisSetJson(`book_meta:${cleanSlug}`, result, 300);
 
     return result;

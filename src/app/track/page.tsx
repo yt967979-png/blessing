@@ -335,6 +335,9 @@ function TrackForm() {
             estimatedArrival={order.estimatedArrival}
             estimatedArrivalHint={order.estimatedArrivalHint}
             lastUpdatedAt={order.lastUpdatedAt}
+            awbCorrected={order.awbCorrected}
+            previousAwb={order.previousAwb}
+            correctionNote={order.correctionNote}
             refreshing={loading}
             onRefresh={() => void runTrack(order.orderId, phone || user?.phone || '', { soft: true })}
           />

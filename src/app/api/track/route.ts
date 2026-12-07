@@ -114,7 +114,14 @@ async function handleTrack(orderIdRaw: string, phoneRaw: string, tokenRaw?: stri
           OR o.id = $2
           OR UPPER(COALESCE(o.awb_number, '')) = $1 
           OR UPPER(COALESCE(o.awb_number, '')) = $2
+          OR UPPER(REPLACE(COALESCE(o.awb_number, ''), ' ', '')) = $4
           OR UPPER(COALESCE(o.shipment_id, '')) = $1
+          OR o.id IN (
+            SELECT order_id FROM order_timeline
+            WHERE UPPER(COALESCE(awb_number, '')) = $1
+               OR UPPER(REPLACE(COALESCE(awb_number, ''), ' ', '')) = $4
+               OR remarks ILIKE '%' || $1 || '%'
+          )
        GROUP BY o.id, u.phone
        LIMIT 1`,
       [cleanId, hyphenatedId, dehyphenatedId, strippedId]
@@ -133,11 +140,33 @@ async function handleTrack(orderIdRaw: string, phoneRaw: string, tokenRaw?: stri
       addr = typeof o.shipping_address === 'string' ? JSON.parse(o.shipping_address) : o.shipping_address || {};
     } catch (_) {}
 
-    // Check if session user matches
+    // Timeline events (queried early so AWB history can authenticate & explain corrections)
+    let timeline: any[] = [];
+    try {
+      const tl = await client.query(
+        `SELECT status, remarks, hub_city, awb_number, created_at
+         FROM order_timeline WHERE order_id = $1 ORDER BY created_at ASC`,
+        [o.id]
+      );
+      timeline = tl.rows.map((r: any) => ({
+        label: r.status,
+        remarks: r.remarks,
+        city: r.hub_city,
+        awb: r.awb_number,
+        time: r.created_at ? formatIndianDateTime(r.created_at) : null,
+      }));
+    } catch (_) {}
+
+    // Check if session user matches or is an admin/staff
     let isAuthorized = false;
     if (request) {
       const session = await getAuthenticatedUser(request);
-      if (session?.userId && String(session.userId) === String(o.user_id)) {
+      if (
+        session?.userId &&
+        (String(session.userId) === String(o.user_id) ||
+          session.role === 'admin' ||
+          session.role === 'superadmin')
+      ) {
         isAuthorized = true;
       }
     }
@@ -168,32 +197,30 @@ async function handleTrack(orderIdRaw: string, phoneRaw: string, tokenRaw?: stri
       }
     }
 
+    // Direct AWB query check: current AWB, or historical AWB from timeline
+    const isAwbQuery =
+      isOfficialAwb(cleanId) ||
+      (o.awb_number && cleanId === String(o.awb_number).toUpperCase()) ||
+      timeline.some((t: any) => t.awb && String(t.awb).toUpperCase() === cleanId) ||
+      timeline.some((t: any) => t.remarks && t.remarks.toUpperCase().includes(cleanId));
+
     // IDOR & Privacy Protection:
     // When tracking by Order ID, requests must be authorized via buyer session, valid HMAC tracking token, or matching customer phone.
-    // Only direct official ST Courier AWB docket lookups are permitted without prior authorization (and return masked PII).
-    if (!isAuthorized && !isOfficialAwb(cleanId)) {
+    // Direct official ST Courier AWB docket lookups (including historical/corrected AWBs) are permitted without prior authorization (and return masked PII).
+    if (!isAuthorized && !isAwbQuery) {
       return NextResponse.json(
         { error: 'Order not found. Please verify your Order ID and 10-digit mobile number.' },
         { status: 404 }
       );
     }
 
-    // Timeline events
-    let timeline: any[] = [];
-    try {
-      const tl = await client.query(
-        `SELECT status, remarks, hub_city, awb_number, created_at
-         FROM order_timeline WHERE order_id = $1 ORDER BY created_at ASC`,
-        [o.id]
-      );
-      timeline = tl.rows.map((r: any) => ({
-        label: r.status,
-        remarks: r.remarks,
-        city: r.hub_city,
-        awb: r.awb_number,
-        time: r.created_at ? formatIndianDateTime(r.created_at) : null,
-      }));
-    } catch (_) {}
+    const searchedOldAwb = Boolean(
+      cleanId &&
+      o.awb_number &&
+      cleanId !== String(o.awb_number).toUpperCase() &&
+      (timeline.some((t: any) => t.awb && String(t.awb).toUpperCase() === cleanId) ||
+       timeline.some((t: any) => t.remarks && t.remarks.toUpperCase().includes(cleanId)))
+    );
 
     const status = o.order_status || 'Confirmed';
     const awb = o.awb_number || null;
@@ -322,6 +349,12 @@ async function handleTrack(orderIdRaw: string, phoneRaw: string, tokenRaw?: stri
         scans: cancelled ? [] : scans,
         liveSynced: !cancelled && !!(live && live.verified),
         autoUpdated: !cancelled && !!(live && live.updated),
+        awbCorrected: searchedOldAwb,
+        previousAwb: searchedOldAwb ? cleanId : null,
+        currentAwb: o.awb_number || null,
+        correctionNote: searchedOldAwb
+          ? `Docket number was updated to ${o.awb_number}. Showing live tracking for the new docket.`
+          : null,
       },
     }, {
       headers: {

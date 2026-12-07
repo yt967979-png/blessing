@@ -108,6 +108,43 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Please select guidebooks for this order.' }, { status: 400 });
     }
 
+    // ── Duplicate Order Protection (Prevents double shipping / courier return loss) ──
+    let duplicateNote = '';
+    const dupCheck = await client.query(
+      `SELECT id, order_number, total_amount, order_status, awb_number, ordered_at 
+       FROM orders 
+       WHERE shipping_address::text ILIKE '%' || $1 || '%'
+       AND (COALESCE(order_status, '') NOT ILIKE '%cancel%' AND COALESCE(order_status, '') NOT ILIKE '%refund%')
+       AND ordered_at >= NOW() - INTERVAL '14 days'
+       ORDER BY ordered_at DESC 
+       LIMIT 1`,
+      [cleanPhone]
+    );
+
+    if (dupCheck.rows && dupCheck.rows.length > 0) {
+      const dup = dupCheck.rows[0];
+      const dupDateStr = dup.ordered_at ? new Date(dup.ordered_at).toLocaleDateString('en-IN') : 'recently';
+      if (!body.allowDuplicate) {
+        return NextResponse.json(
+          {
+            error: `An order (#${dup.order_number}) already exists for this mobile number (+91 ${cleanPhone}) placed on ${dupDateStr}. Please verify with the customer before creating a duplicate order.`,
+            duplicateDetected: true,
+            existingOrder: {
+              orderNumber: dup.order_number,
+              id: dup.id,
+              totalAmount: dup.total_amount,
+              orderStatus: dup.order_status,
+              awbNumber: dup.awb_number,
+              createdAt: dup.ordered_at,
+            },
+          },
+          { status: 409 }
+        );
+      } else {
+        duplicateNote = ` [DUPLICATE ACKNOWLEDGED BY ADMIN: Prior order #${dup.order_number} (${dup.order_status}) exists for ${cleanPhone}]`;
+      }
+    }
+
     const priced = await priceCartItems(client, items);
     if (!priced.ok) {
       return NextResponse.json({ error: priced.error }, { status: priced.status });
@@ -168,7 +205,7 @@ export async function POST(request: Request) {
       near_landmark: cleanLandmark,
       address: resolvedAddress,
       source: 'whatsapp_custom_order',
-      adminNotes: String(adminNotes || '').trim() || null,
+      adminNotes: (String(adminNotes || '').trim() + duplicateNote).trim() || null,
       shippingFee,
       bookQty,
     });
@@ -252,6 +289,12 @@ export async function POST(request: Request) {
     );
 
     await client.query('COMMIT');
+
+    // Purge any open abandoned cart for this customer phone
+    await client.query(
+      `DELETE FROM abandoned_carts WHERE phone = $1 OR id = $2`,
+      [cleanPhone, `ac-${cleanPhone}`]
+    ).catch(() => {});
 
     if (updatedBookIds.length > 0) {
       try {

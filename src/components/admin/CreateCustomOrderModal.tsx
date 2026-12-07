@@ -15,6 +15,7 @@ import {
   Loader2,
   CheckCircle2,
   Zap,
+  AlertTriangle,
 } from 'lucide-react';
 import { useStore, type Product } from '@/context/StoreContext';
 import { authHeaders } from '@/lib/clientAuth';
@@ -51,6 +52,7 @@ interface CreateCustomOrderModalProps {
   isOpen: boolean;
   onClose: () => void;
   products: Product[];
+  existingOrders?: any[];
   onOrderCreated: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -59,6 +61,7 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
   isOpen,
   onClose,
   products,
+  existingOrders = [],
   onOrderCreated,
   onShowToast,
 }) => {
@@ -67,6 +70,11 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
   // Full storefront address form (14 mandatory + 5 optional fields)
   const [shippingData, setShippingData] = useState<ShippingFormData>(EMPTY_SHIPPING);
   const [rawAddress, setRawAddress] = useState('');
+
+  // Duplicate Order Protection states
+  const [detectedDuplicates, setDetectedDuplicates] = useState<any[]>([]);
+  const [duplicateCheckLoading, setDuplicateCheckLoading] = useState(false);
+  const [acknowledgedDuplicate, setAcknowledgedDuplicate] = useState(false);
 
   // Payment & Notes
   const [paymentMethod, setPaymentMethod] = useState('WhatsApp UPI (GPay / PhonePe / Paytm)');
@@ -87,6 +95,69 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
     whatsappUrl: string;
     totalAmount: number;
   } | null>(null);
+
+  // ── Duplicate Order Phone Detection (Real-Time Pre-check) ───────────────────
+  React.useEffect(() => {
+    const cleanPhone = (shippingData.phone || '').replace(/\D/g, '').slice(-10);
+    if (cleanPhone.length !== 10) {
+      setDetectedDuplicates([]);
+      setAcknowledgedDuplicate(false);
+      return;
+    }
+
+    // 1. Instant check against in-memory orders
+    const inMemMatches = (existingOrders || [])
+      .filter((o) => {
+        const p = String(o.customerPhone || '').replace(/\D/g, '').slice(-10);
+        const altP = String(o.customerAltPhone || '').replace(/\D/g, '').slice(-10);
+        const isCancel = o.isCancelled || String(o.orderStatus || '').toLowerCase().includes('cancel');
+        return (p === cleanPhone || altP === cleanPhone) && !isCancel;
+      })
+      .map((o) => ({
+        id: o.id,
+        orderNumber: o.orderId || o.id,
+        customerName: o.customerName,
+        customerPhone: o.customerPhone,
+        city: o.city,
+        district: o.district || '',
+        pincode: o.pincode,
+        totalAmount: o.totalAmount,
+        orderStatus: o.orderStatus || o.courierStatus || 'Confirmed',
+        awbNumber: o.trackingNumber,
+        createdAt: o.orderedAt || o.createdAt,
+        itemsSummary: Array.isArray(o.items)
+          ? o.items.map((i: any) => `${i.qty}x ${i.title}`).join(', ')
+          : 'School Guides',
+      }));
+
+    if (inMemMatches.length > 0) {
+      setDetectedDuplicates(inMemMatches);
+      setAcknowledgedDuplicate(false);
+    }
+
+    // 2. Query server database for live recent check
+    const timer = setTimeout(async () => {
+      try {
+        setDuplicateCheckLoading(true);
+        const res = await fetch(`/api/admin/orders/check-duplicate?phone=${cleanPhone}`, {
+          headers: authHeaders(user),
+        });
+        const data = await res.json();
+        if (data.success && Array.isArray(data.recentOrders) && data.recentOrders.length > 0) {
+          setDetectedDuplicates(data.recentOrders);
+          setAcknowledgedDuplicate(false);
+        } else if (inMemMatches.length === 0) {
+          setDetectedDuplicates([]);
+        }
+      } catch {
+        // Fallback to in-memory matches
+      } finally {
+        setDuplicateCheckLoading(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [shippingData.phone, existingOrders, user]);
 
   if (!isOpen) return null;
 
@@ -224,6 +295,11 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
     if (cleanPincode.length !== 6) return onShowToast('Please enter a valid 6-digit PIN code');
     if (selectedItems.length === 0) return onShowToast('Please select at least 1 book or combo pack');
 
+    // ── Prevent Accidental Duplicate Courier Dispatch ──
+    if (detectedDuplicates.length > 0 && !acknowledgedDuplicate) {
+      return onShowToast('🚨 An order already exists for this phone number! Please verify and check the confirmation box.');
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/admin/orders/custom', {
@@ -264,6 +340,7 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
           paymentStatus,
           orderStatus: 'Confirmed',
           adminNotes: adminNotes.trim(),
+          allowDuplicate: Boolean(acknowledgedDuplicate),
         }),
       });
 
@@ -411,7 +488,86 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
               <div className="font-bold text-[11px] text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-blue-600" />
                 <span>1. Student Contact &amp; Full Delivery Address</span>
+                {duplicateCheckLoading && (
+                  <span className="ml-2 flex items-center gap-1 text-[10px] text-amber-600 font-medium lowercase">
+                    <Loader2 className="w-3 h-3 animate-spin" /> checking for duplicates...
+                  </span>
+                )}
               </div>
+
+              {/* ⚠️ DUPLICATE ORDER WARNING BANNER ⚠️ */}
+              {detectedDuplicates.length > 0 && (
+                <div className="p-4 bg-amber-50 border-2 border-amber-400 rounded-2xl space-y-3 animate-in fade-in duration-200">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 bg-amber-500 text-white rounded-xl shadow-xs shrink-0 mt-0.5">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-xs text-amber-950 uppercase tracking-wider bg-amber-200 px-2 py-0.5 rounded-md">
+                          ⚠️ Potential Duplicate Order Detected!
+                        </span>
+                        <span className="text-[11px] font-bold text-amber-900">
+                          ({detectedDuplicates.length} existing order{detectedDuplicates.length === 1 ? '' : 's'} found for this phone)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-amber-900 mt-1 leading-relaxed">
+                        This customer may have already placed an order on the website. Verify details below to prevent double parcel dispatch.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 bg-white/95 border border-amber-200 rounded-xl p-3">
+                    <div className="text-[10px] font-black uppercase text-amber-800 tracking-wider">
+                      Existing Recent Orders on Record:
+                    </div>
+                    {detectedDuplicates.map((dup, dIdx) => (
+                      <div
+                        key={dup.id || dIdx}
+                        className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200/80 text-[11px] space-y-1"
+                      >
+                        <div className="flex items-center justify-between flex-wrap gap-1 font-bold text-slate-900">
+                          <span>
+                            Order #{dup.orderNumber || dup.id} · <span className="text-slate-600 font-semibold">{dup.customerName}</span>
+                          </span>
+                          <span className="text-amber-900 font-black">
+                            ₹{Number(dup.totalAmount || 0).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span>📍 {dup.city} {dup.pincode ? `(${dup.pincode})` : ''}</span>
+                          <span>📦 Status: <strong className="text-slate-800">{dup.orderStatus}</strong></span>
+                          {dup.awbNumber && (
+                            <span className="text-blue-700 font-bold">
+                              🚚 ST Courier AWB: {dup.awbNumber}
+                            </span>
+                          )}
+                        </div>
+                        {dup.itemsSummary && (
+                          <div className="text-[10px] text-slate-500 truncate">
+                            📚 Items: {dup.itemsSummary}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-2.5 bg-amber-100/80 hover:bg-amber-100 border border-amber-300 rounded-xl cursor-pointer select-none transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={acknowledgedDuplicate}
+                      onChange={(e) => setAcknowledgedDuplicate(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 rounded text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
+                    />
+                    <div className="text-[11px] text-amber-950 font-bold leading-snug">
+                      <span>I verified with customer: This is an intentional separate order (Not an accidental duplicate)</span>
+                      <span className="block text-[10px] text-amber-800 font-normal mt-0.5">
+                        You must confirm this acknowledgment before this WhatsApp order can be created.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               <StudentShippingAddressForm data={shippingData} onChange={setShippingData} />
 
@@ -633,18 +789,27 @@ export const CreateCustomOrderModal: React.FC<CreateCustomOrderModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={loading || selectedItems.length === 0}
-                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white rounded-xl font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                disabled={loading || selectedItems.length === 0 || (detectedDuplicates.length > 0 && !acknowledgedDuplicate)}
+                className={`px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                  detectedDuplicates.length > 0 && !acknowledgedDuplicate
+                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                    : 'bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white'
+                }`}
               >
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Creating Order...</span>
                   </>
+                ) : detectedDuplicates.length > 0 && !acknowledgedDuplicate ? (
+                  <>
+                    <AlertTriangle className="w-4 h-4" />
+                    <span>Acknowledge Duplicate Above to Proceed</span>
+                  </>
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Confirm & Create WhatsApp Order</span>
+                    <span>Confirm &amp; Create WhatsApp Order</span>
                   </>
                 )}
               </button>

@@ -7,6 +7,20 @@
 
 const alertCooldowns = new Map<string, number>();
 const COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes per unique alert key
+const MAX_ALERT_COOLDOWN_KEYS = 500;
+
+function pruneAlertCooldowns(now: number) {
+  for (const [k, ts] of alertCooldowns.entries()) {
+    if (now - ts >= COOLDOWN_MS) {
+      alertCooldowns.delete(k);
+    }
+  }
+  while (alertCooldowns.size > MAX_ALERT_COOLDOWN_KEYS) {
+    const oldest = alertCooldowns.keys().next().value;
+    if (oldest === undefined) break;
+    alertCooldowns.delete(oldest);
+  }
+}
 
 export async function sendPushAlert(opts: {
   key: string;
@@ -19,10 +33,14 @@ export async function sendPushAlert(opts: {
   if (!webhookUrl) return false;
 
   const now = Date.now();
+  if (alertCooldowns.size >= MAX_ALERT_COOLDOWN_KEYS) {
+    pruneAlertCooldowns(now);
+  }
   const lastSent = alertCooldowns.get(opts.key) || 0;
   if (now - lastSent < COOLDOWN_MS) {
     return false; // Suppressed by cooldown
   }
+  alertCooldowns.delete(opts.key);
   alertCooldowns.set(opts.key, now);
 
   const emoji = opts.severity === 'critical' ? '🚨' : opts.severity === 'warning' ? '⚠️' : 'ℹ️';

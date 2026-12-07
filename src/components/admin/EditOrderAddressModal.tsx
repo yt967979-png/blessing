@@ -42,7 +42,7 @@ function toFormData(order: any): ShippingFormData {
     areaLocality: addr.areaLocality || addr.area_locality || '',
     townCity: addr.townCity || addr.city || addr.town || order?.city || '',
     taluk: addr.taluk || '',
-    district: addr.district || 'Chennai',
+    district: addr.district || order?.district || addr.townCity || addr.city || order?.city || '',
     state: addr.state || order?.state || 'Tamil Nadu',
     pincode: digits(addr.pincode || order?.pincode, 6, false),
     landmark: addr.landmark || addr.near_landmark || order?.landmark || '',
@@ -89,11 +89,13 @@ export const EditOrderAddressModal: React.FC<EditOrderAddressModalProps> = ({
 
     setLoading(true);
     try {
+      const cleanOrderId = String(order.orderId || order.id || '').replace(/^#/, '').trim();
       const res = await fetch('/api/admin/orders/address', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...authHeaders(user) },
+        credentials: 'include',
         body: JSON.stringify({
-          orderId: order.orderId || order.id,
+          orderId: cleanOrderId,
           studentName: form.studentName.trim(),
           parentName: form.parentName.trim(),
           phone: cleanPhone,

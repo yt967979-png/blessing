@@ -306,6 +306,17 @@ export const PackingPickListModal: React.FC<PackingPickListModalProps> = ({
                               <Phone className="w-3 h-3 text-slate-400" />
                               +91 {o.customerPhone || '—'}
                             </span>
+                            {(() => {
+                              const p = String(o.customerPhone || '').replace(/\D/g, '').slice(-10);
+                              if (p.length !== 10) return null;
+                              const matchCount = orders.filter((x) => !isRecordCancelled(x) && String(x.customerPhone || '').replace(/\D/g, '').slice(-10) === p).length;
+                              if (matchCount <= 1) return null;
+                              return (
+                                <span className="text-[10px] font-black bg-rose-100 text-rose-900 border border-rose-300 px-2 py-0.5 rounded-md flex items-center gap-1 print:border-black print:text-black shadow-2xs">
+                                  <span>⚠️ DUPLICATE PHONE ({matchCount} orders for this number)! Verify before packing</span>
+                                </span>
+                              );
+                            })()}
                           </div>
 
                           {/* Address */}

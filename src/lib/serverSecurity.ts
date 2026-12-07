@@ -23,16 +23,26 @@ export function clientIp(request: Request): string {
   return '127.0.0.1';
 }
 
-/** Rate limit memory store */
+/** Rate limit memory store (bounded to prevent unbounded RAM growth under scans/DDoS) */
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
+const MAX_RATE_LIMIT_KEYS = 10_000;
 let lastRateLimitPruneAt = Date.now();
 
-function pruneExpiredRateLimits(now: number) {
-  if (now - lastRateLimitPruneAt < 60_000) return;
+function pruneExpiredRateLimits(now: number, force = false) {
+  if (!force && now - lastRateLimitPruneAt < 60_000) return;
   lastRateLimitPruneAt = now;
   for (const [key, value] of rateLimits.entries()) {
     if (now > value.resetAt) {
       rateLimits.delete(key);
+    }
+  }
+  if (rateLimits.size > MAX_RATE_LIMIT_KEYS) {
+    const excess = rateLimits.size - MAX_RATE_LIMIT_KEYS;
+    let removed = 0;
+    for (const key of rateLimits.keys()) {
+      rateLimits.delete(key);
+      removed += 1;
+      if (removed >= excess) break;
     }
   }
 }
@@ -43,7 +53,7 @@ export function checkRateLimit(
   windowMs: number
 ): { success: boolean; remaining: number } {
   const now = Date.now();
-  pruneExpiredRateLimits(now);
+  pruneExpiredRateLimits(now, rateLimits.size >= MAX_RATE_LIMIT_KEYS);
   const existing = rateLimits.get(key);
 
   if (!existing || now > existing.resetAt) {

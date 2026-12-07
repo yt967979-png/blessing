@@ -1014,7 +1014,7 @@ async function generateTaxInvoiceHtml(orderData) {
           </div>
           <ol class="terms-list">
             <li>All study guides are for educational reference and syllabus guidance.</li>
-            <li>In case of damaged or misprinted copies, replacement requests are accepted within 7 days.</li>
+            <li>In case of damaged or misprinted copies, replacement requests are accepted within 2 days.</li>
             <li>Products are supplied under GST Exemption (HSN 4901).</li>
             <li>Delivery timelines are as per courier partner and may vary by location.</li>
             <li>Subject to Chennai jurisdiction. Computer generated Bill of Supply.</li>

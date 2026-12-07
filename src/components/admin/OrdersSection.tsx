@@ -28,6 +28,7 @@ import {
   MessageCircle,
   ScanLine,
   Pencil,
+  Trash2,
 } from 'lucide-react';
 import OrderStatusStamp from './OrderStatusStamp';
 import { openShippingLabelPrint } from '@/lib/shippingLabel';
@@ -152,9 +153,11 @@ interface OrdersSectionProps {
   ordersLoading: boolean;
   products?: Product[];
   onUpdateStatus: (orderId: string, newStatus: string) => Promise<void>;
-  onAssignAwb: (orderId: string, awb: string) => Promise<void>;
+  onAssignAwb: (orderId: string, awb: string) => Promise<boolean | void>;
+  onClearAwb?: (orderId: string) => Promise<boolean | void>;
   onCancelOrder?: (orderId: string, reason?: string) => Promise<boolean | void>;
-  onRefreshOrders?: () => void;
+  onRefreshOrders?: (opts?: { force?: boolean }) => void;
+  onOrderUpdated?: (order: Order) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -191,13 +194,16 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   products = [],
   onUpdateStatus,
   onAssignAwb,
+  onClearAwb,
   onCancelOrder,
   onRefreshOrders,
+  onOrderUpdated,
   onShowToast,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [channelFilter, setChannelFilter] = useState<'all' | 'razorpay' | 'whatsapp'>('all');
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
   const [dateFilterPreset, setDateFilterPreset] = useState<'all' | 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'custom'>('all');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
@@ -225,11 +231,20 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
   const [modalOpenWhatsApp, setModalOpenWhatsApp] = useState(true);
 
   const handleOrderAddressUpdated = (updatedOrder: Order) => {
-    if (activeDrawerOrder?.id === updatedOrder.id) {
+    if (
+      activeDrawerOrder &&
+      (activeDrawerOrder.id === updatedOrder.id ||
+        activeDrawerOrder.orderId === updatedOrder.orderId ||
+        (updatedOrder.orderId && activeDrawerOrder.id === updatedOrder.orderId) ||
+        (updatedOrder.id && activeDrawerOrder.orderId === updatedOrder.id))
+    ) {
       setActiveDrawerOrder(updatedOrder);
     }
+    if (onOrderUpdated) {
+      onOrderUpdated(updatedOrder);
+    }
     if (onRefreshOrders) {
-      onRefreshOrders();
+      onRefreshOrders({ force: true });
     }
   };
 
@@ -376,12 +391,39 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
     return { today, yesterday, last7, thisMonth };
   }, [orders]);
 
+  // ── Duplicate Phone Groups (Active orders sharing customer phone) ───────────
+  const duplicatePhoneGroups = useMemo(() => {
+    const groups = new Map<string, Order[]>();
+    for (const o of orders) {
+      if (isRecordCancelled(o)) continue;
+      const p = String(o.customerPhone || '').replace(/\D/g, '').slice(-10);
+      if (p.length === 10) {
+        const list = groups.get(p) || [];
+        list.push(o);
+        groups.set(p, list);
+      }
+    }
+    const dups = new Map<string, Order[]>();
+    for (const [phone, list] of groups.entries()) {
+      if (list.length > 1) {
+        dups.set(phone, list);
+      }
+    }
+    return dups;
+  }, [orders]);
+
   // ── Filtered orders ─────────────────────────────────────────────────────────
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       const q = search.trim().toLowerCase();
       const bucket = adminFulfillmentBucket(o);
       const isWa = o.orderSource === 'whatsapp' || String(o.orderId || '').includes('BPG-WA-');
+
+      // Duplicate phone filter
+      if (onlyDuplicates) {
+        const p = String(o.customerPhone || '').replace(/\D/g, '').slice(-10);
+        if (!duplicatePhoneGroups.has(p)) return false;
+      }
 
       // Channel filter
       if (channelFilter === 'razorpay' && isWa) return false;
@@ -422,12 +464,12 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
 
       return matchSearch && matchStatus;
     });
-  }, [orders, search, statusFilter, channelFilter, targetStartDate, targetEndDate]);
+  }, [orders, search, statusFilter, channelFilter, targetStartDate, targetEndDate, onlyDuplicates, duplicatePhoneGroups]);
 
   // Reset page when filter or search changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, statusFilter, channelFilter, dateFilterPreset, customStartDate, customEndDate, pageSize]);
+  }, [search, statusFilter, channelFilter, dateFilterPreset, customStartDate, customEndDate, pageSize, onlyDuplicates]);
 
   const totalPages = useMemo(() => {
     if (pageSize === 'all') return 1;
@@ -758,6 +800,43 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
     }
   };
 
+  const handleClearModalAwb = async () => {
+    if (!orderToEditAwb || !onClearAwb) return;
+    const ok = window.confirm(
+      `Are you sure you want to clear/unassign ST Courier AWB "${orderToEditAwb.trackingNumber}" from Order #${orderToEditAwb.orderId}?\n\nThis will remove the docket number so you can reassign it or correct it.`
+    );
+    if (!ok) return;
+    setAwbSaving((prev) => ({ ...prev, [orderToEditAwb.id]: true }));
+    try {
+      const res = await onClearAwb(orderToEditAwb.id);
+      if (res !== false) {
+        setOrderToEditAwb(null);
+      }
+    } finally {
+      setAwbSaving((prev) => ({ ...prev, [orderToEditAwb.id]: false }));
+    }
+  };
+
+  const handleClearDrawerAwb = async () => {
+    if (!activeDrawerOrder || !onClearAwb) return;
+    const ok = window.confirm(
+      `Are you sure you want to clear/unassign ST Courier AWB "${activeDrawerOrder.trackingNumber}" from Order #${activeDrawerOrder.orderId}?\n\nThis will remove the docket number so you can reassign it or correct it.`
+    );
+    if (!ok) return;
+    setAwbSaving((prev) => ({ ...prev, [activeDrawerOrder.id]: true }));
+    try {
+      const res = await onClearAwb(activeDrawerOrder.id);
+      if (res !== false) {
+        setActiveDrawerOrder((prev) =>
+          prev ? { ...prev, trackingNumber: '', trackingUrl: '', courierStatus: '' } : null
+        );
+        setDrawerEditingAwb(false);
+      }
+    } finally {
+      setAwbSaving((prev) => ({ ...prev, [activeDrawerOrder.id]: false }));
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* ─── Filter Tabs & Search Controls ───────────────────────────────────── */}
@@ -841,6 +920,25 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                 {channelStats.whatsappCount} (₹{channelStats.whatsappTotal.toLocaleString('en-IN')})
               </span>
             </button>
+
+            {duplicatePhoneGroups.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyDuplicates((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  onlyDuplicates
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-300'
+                }`}
+                title="Filter orders sharing the same customer phone number (prevents double parcel dispatch)"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                <span>🚨 Potential Duplicates</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${onlyDuplicates ? 'bg-white/20 text-white' : 'bg-amber-200 text-amber-900'}`}>
+                  {duplicatePhoneGroups.size} phone{duplicatePhoneGroups.size === 1 ? '' : 's'}
+                </span>
+              </button>
+            )}
           </div>
 
           {channelStats.cancelledCount > 0 && (
@@ -1378,9 +1476,29 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                             {order.district && order.district.toLowerCase() !== order.city.toLowerCase() ? `, ${order.district}` : ''}
                             {order.pincode ? ` (${order.pincode})` : ''}
                           </span>
-                          <span className="text-slate-500 text-[10.5px] block">
-                            ☎ {order.customerPhone}
-                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span className="text-slate-500 text-[10.5px]">
+                              ☎ {order.customerPhone}
+                            </span>
+                            {(() => {
+                              const cleanDigits = String(order.customerPhone || '').replace(/\D/g, '').slice(-10);
+                              const related = duplicatePhoneGroups.get(cleanDigits);
+                              if (!related || related.length <= 1) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSearch(cleanDigits);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9.5px] font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition-colors cursor-pointer shadow-2xs"
+                                  title={`Duplicate phone detected! ${related.length} active orders share this phone. Click to filter.`}
+                                >
+                                  <span>⚠️ Dup Phone ({related.length})</span>
+                                </button>
+                              );
+                            })()}
+                          </div>
                         </td>
 
                         {/* Order Items & Total */}
@@ -1613,6 +1731,24 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                         {order.pincode ? ` — ${order.pincode}` : ''}
                       </span>
                       <span>• ☎ {order.customerPhone}</span>
+                      {(() => {
+                        const cleanDigits = String(order.customerPhone || '').replace(/\D/g, '').slice(-10);
+                        const related = duplicatePhoneGroups.get(cleanDigits);
+                        if (!related || related.length <= 1) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSearch(cleanDigits);
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9.5px] font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition-colors cursor-pointer shadow-2xs"
+                            title={`Duplicate phone detected! ${related.length} orders found. Click to filter.`}
+                          >
+                            <span>⚠️ Dup ({related.length})</span>
+                          </button>
+                        );
+                      })()}
                     </div>
                     <div className="text-[11px] text-slate-600">
                       {order.items?.map((i) => `${i.qty}x ${i.title}`).join(', ')}
@@ -1879,6 +2015,50 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                 <OrderStatusStamp status={fulfillmentStatus(activeDrawerOrder)} />
               </div>
 
+              {/* Duplicate phone warning in Drawer */}
+              {(() => {
+                const p = String(activeDrawerOrder.customerPhone || '').replace(/\D/g, '').slice(-10);
+                const related = duplicatePhoneGroups.get(p) || [];
+                if (related.length <= 1) return null;
+                return (
+                  <div className="bg-amber-50 border-2 border-amber-400 p-3.5 rounded-2xl text-xs space-y-2 shadow-xs">
+                    <div className="flex items-center gap-2 font-black text-amber-950">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Duplicate Warning: {related.length} Orders for Phone +91 {p}</span>
+                    </div>
+                    <p className="text-[11px] text-amber-900 leading-relaxed">
+                      This customer has multiple orders. Verify whether this order is already being shipped under another order number to avoid sending double parcels.
+                    </p>
+                    <div className="space-y-1.5 pt-1">
+                      {related.map((ro) => (
+                        <div
+                          key={ro.id}
+                          onClick={() => setActiveDrawerOrder(ro)}
+                          className={`p-2 rounded-xl text-[11px] flex items-center justify-between cursor-pointer border transition-colors ${
+                            ro.id === activeDrawerOrder.id
+                              ? 'bg-amber-200/80 border-amber-500 font-bold text-amber-950'
+                              : 'bg-white hover:bg-amber-100/70 border-amber-200 text-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span className="font-mono font-bold">#{ro.orderId || ro.id}</span>
+                            <span className="text-[10px] text-slate-500">
+                              ({ro.orderSource === 'whatsapp' || String(ro.orderId || '').includes('BPG-WA-') ? 'WhatsApp' : 'Website'})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-bold">₹{ro.totalAmount}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                              {ro.trackingNumber ? `AWB: ${ro.trackingNumber}` : ro.courierStatus || ro.orderStatus}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Customer & Shipping Address */}
               <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5 shadow-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
@@ -2009,13 +2189,27 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                             {awbSaving[activeDrawerOrder.id] ? 'Saving...' : 'Update AWB'}
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setDrawerEditingAwb(false)}
-                          className="text-[11px] text-slate-500 hover:text-slate-800 font-semibold underline cursor-pointer"
-                        >
-                          Cancel
-                        </button>
+                        <div className="flex items-center justify-between pt-1">
+                          {onClearAwb && activeDrawerOrder.trackingNumber ? (
+                            <button
+                              type="button"
+                              disabled={awbSaving[activeDrawerOrder.id]}
+                              onClick={handleClearDrawerAwb}
+                              className="text-[11px] text-red-600 hover:text-red-800 font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Unassign/remove AWB from this order"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Clear AWB</span>
+                            </button>
+                          ) : <div />}
+                          <button
+                            type="button"
+                            onClick={() => setDrawerEditingAwb(false)}
+                            className="text-[11px] text-slate-500 hover:text-slate-800 font-semibold underline cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -2276,6 +2470,7 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         isOpen={showCustomOrderModal}
         onClose={() => setShowCustomOrderModal(false)}
         products={products}
+        existingOrders={orders}
         onOrderCreated={() => onRefreshOrders?.()}
         onShowToast={onShowToast}
       />
@@ -2397,23 +2592,38 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setOrderToEditAwb(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={awbSaving[orderToEditAwb.id]}
-                onClick={handleSaveModalEditedAwb}
-                className="px-4 py-2 bg-[#2874f0] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>{awbSaving[orderToEditAwb.id] ? 'Updating...' : 'Save Corrected AWB'}</span>
-              </button>
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              {onClearAwb && orderToEditAwb.trackingNumber ? (
+                <button
+                  type="button"
+                  disabled={awbSaving[orderToEditAwb.id]}
+                  onClick={handleClearModalAwb}
+                  className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold rounded-xl flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Unassign/remove AWB from this order"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear AWB</span>
+                </button>
+              ) : <div />}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOrderToEditAwb(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={awbSaving[orderToEditAwb.id]}
+                  onClick={handleSaveModalEditedAwb}
+                  className="px-4 py-2 bg-[#2874f0] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>{awbSaving[orderToEditAwb.id] ? 'Updating...' : 'Save Corrected AWB'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

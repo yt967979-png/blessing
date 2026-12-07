@@ -1,5 +1,8 @@
 import sharp from 'sharp';
 
+// Prevent libvips from holding native decode/encode buffers in long-running Node workers
+sharp.cache(false);
+
 export interface OptimizedMedia {
   buffer: Buffer;
   mimeType: string;

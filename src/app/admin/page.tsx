@@ -234,28 +234,29 @@ function AdminPageInner() {
     } catch (_) {}
   }, [user]);
 
-  const loadLiveOrders = useCallback(async (opts?: { fromStream?: boolean; silent?: boolean }) => {
+  const loadLiveOrders = useCallback(async (opts?: { fromStream?: boolean; silent?: boolean; force?: boolean }) => {
     if (!user?.id) return;
     if (!opts?.silent) setOrdersLoading(true);
     setOrdersError(null);
     try {
-      const res = await fetch(`/api/orders?limit=2000`, {
+      const res = await fetch(`/api/orders?limit=2000&_t=${Date.now()}`, {
         headers: authHeaders(user),
         credentials: 'include',
+        cache: 'no-store',
         signal: AbortSignal.timeout(25_000),
       });
       if (res.ok) {
         const data = await res.json();
         const list: Order[] = Array.isArray(data) ? data : [];
 
-        // Fast hash diff: only trigger state update if orders payload actually changed
+        // Fast hash diff: includes customer contact and address details to avoid stale UI state
         const hash = list
           .map(
             (o) =>
-              `${o.orderId || o.id}:${o.orderStatus || o.courierStatus}:${o.paymentStatus}:${o.trackingNumber || ''}:${o.totalAmount}`
+              `${o.orderId || o.id}:${o.customerName || ''}:${o.customerPhone || ''}:${o.customerAltPhone || ''}:${o.city || ''}:${o.district || ''}:${o.pincode || ''}:${o.address || ''}:${o.orderStatus || o.courierStatus}:${o.paymentStatus}:${o.trackingNumber || ''}:${o.totalAmount}:${(o as any).adminEditedAt || (o as any).updatedAt || ''}`
           )
           .join('|');
-        if (hash !== ordersHashRef.current) {
+        if (opts?.force || hash !== ordersHashRef.current) {
           ordersHashRef.current = hash;
           setOrders(list);
         }
@@ -571,12 +572,20 @@ function AdminPageInner() {
 
   // AWB assignment & correction handler
   const handleAssignAwb = async (orderId: string, awb: string) => {
-    if (!user) return;
+    if (!user) return false;
     const cleanAwb = awb.trim().toUpperCase();
     if (!cleanAwb) {
       showToast('Please enter an ST Courier docket number');
-      return;
+      return false;
     }
+    const currentOrder = orders.find((o) => o.id === orderId || o.orderId === orderId);
+    const isAdvanced =
+      currentOrder &&
+      (currentOrder.orderStatus === 'In Transit' ||
+        currentOrder.orderStatus === 'Out for Delivery' ||
+        currentOrder.orderStatus === 'Delivered');
+    const targetStatus = isAdvanced ? currentOrder.orderStatus : 'Dispatched';
+
     try {
       const res = await fetch('/api/orders', {
         method: 'PATCH',
@@ -587,27 +596,85 @@ function AdminPageInner() {
           trackingNumber: cleanAwb,
           courierName: 'ST Courier Express',
           trackingUrl: `https://stcourier.com/track/shipment?docket=${encodeURIComponent(cleanAwb)}`,
-          status: 'Dispatched',
+          status: targetStatus,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         if (data.isAwbCorrection) {
-          showToast(`✏️ AWB corrected to ${cleanAwb} for #${orderId}`);
+          showToast(`✏️ AWB corrected to ${cleanAwb} for Order #${currentOrder?.orderId || orderId}`);
         } else {
           showToast(`🚚 ST Courier AWB ${cleanAwb} assigned & dispatched`);
         }
-        broadcastOrderSignal({ orderId, awb: cleanAwb, status: 'Dispatched' });
-        loadLiveOrders();
+        broadcastOrderSignal({ orderId, awb: cleanAwb, status: targetStatus });
+        // Optimistically update orders list immediately so UI changes without network wait
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId || o.orderId === orderId
+              ? {
+                  ...o,
+                  trackingNumber: cleanAwb,
+                  awbNumber: cleanAwb,
+                  trackingUrl: `https://stcourier.com/track/shipment?docket=${encodeURIComponent(cleanAwb)}`,
+                  orderStatus: targetStatus,
+                }
+              : o
+          )
+        );
+        loadLiveOrders({ silent: true });
+        return true;
       } else {
-        showToast(`❌ ${data.error || 'Failed to assign AWB'}`);
-        throw new Error(data.error || 'Failed to assign AWB');
+        const errorMsg = data?.error || 'Failed to assign AWB';
+        showToast(`❌ ${errorMsg}`);
+        const err = new Error(errorMsg);
+        (err as any).isHandled = true;
+        throw err;
       }
     } catch (e: any) {
-      if (!e.message?.startsWith('❌')) {
-        showToast('❌ Network error assigning AWB');
+      if (!e?.isHandled) {
+        showToast(`❌ Network error assigning AWB: ${e?.message || 'Check connection'}`);
       }
       throw e;
+    }
+  };
+
+  // Dedicated AWB clear handler (for misassigned dockets or swaps)
+  const handleClearAwb = async (orderId: string) => {
+    if (!user) return false;
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(user) },
+        body: JSON.stringify({
+          orderId,
+          clearAwb: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(`🗑️ AWB unassigned/cleared for Order #${orderId}`);
+        broadcastOrderSignal({ orderId, awb: '', status: 'Packed' });
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId || o.orderId === orderId
+              ? {
+                  ...o,
+                  trackingNumber: '',
+                  awbNumber: '',
+                  trackingUrl: '',
+                }
+              : o
+          )
+        );
+        loadLiveOrders({ silent: true });
+        return true;
+      } else {
+        showToast(`❌ ${data?.error || 'Failed to clear AWB'}`);
+        return false;
+      }
+    } catch (e: any) {
+      showToast(`❌ Network error clearing AWB: ${e?.message || 'Check connection'}`);
+      return false;
     }
   };
 
@@ -810,6 +877,19 @@ function AdminPageInner() {
               ordersLoading={ordersLoading}
               products={products}
               onRefreshOrders={loadLiveOrders}
+              onOrderUpdated={(updated) => {
+                setOrders((prev) =>
+                  prev.map((o) =>
+                    o.id === updated.id ||
+                    o.orderId === updated.orderId ||
+                    (updated.orderId && o.id === updated.orderId) ||
+                    (updated.id && o.orderId === updated.id)
+                      ? { ...o, ...updated }
+                      : o
+                  )
+                );
+                ordersHashRef.current = '';
+              }}
               onUpdateStatus={async (orderId, newStatus) => {
                 const o = orders.find((x) => x.orderId === orderId || x.id === orderId);
                 if (o) {
@@ -828,6 +908,7 @@ function AdminPageInner() {
                 }
               }}
               onAssignAwb={handleAssignAwb}
+              onClearAwb={handleClearAwb}
               onCancelOrder={handleCancelOrder}
               onShowToast={showToast}
             />
@@ -965,6 +1046,8 @@ function AdminPageInner() {
               onSetRange={setAnalyticsRange}
               onRefresh={() => void loadAnalytics({ fresh: true })}
               onExportCsv={handleExportCsv}
+              orders={orders}
+              onToast={showToast}
             />
           )}
 
